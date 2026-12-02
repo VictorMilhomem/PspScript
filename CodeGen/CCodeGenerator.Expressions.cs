@@ -20,15 +20,18 @@ public sealed partial class CCodeGenerator
             ColorLiteralExpr colorLit => CSourceWriter.FormatColor(colorLit.AbgrValue),
             StringLiteralExpr strLit => $"\"{CTypeMapper.EscapeCString(strLit.Text)}\"",
             BooleanLiteralExpr boolLit => boolLit.Value ? "true" : "false",
-            NullLiteralExpr => "PSPS_NULL_REF",
+            NullLiteralExpr => _model.GetTypeOrDefault(expr) is FunctionType ? "NULL" : "PSPS_NULL_REF",
             SelfExpr => "self_ref",
             VecLiteralExpr vecLit => EmitVecLiteralExpr(vecLit, ctx),
             IdentifierExpr idExpr => EmitIdentifierExpr(idExpr, ctx),
             UnaryExpr unaryExpr => EmitUnaryExpr(unaryExpr, ctx),
             BinaryExpr binaryExpr => EmitBinaryExpr(binaryExpr, ctx),
+            TernaryExpr ternaryExpr => $"(({EmitExpr(ternaryExpr.Condition, ctx)}) ? ({EmitExpr(ternaryExpr.WhenTrue, ctx)}) : ({EmitExpr(ternaryExpr.WhenFalse, ctx)}))",
+            MatchExpr matchExpr => EmitMatchExpr(matchExpr, ctx),
             FieldAccessExpr fieldExpr => EmitFieldAccessExpr(fieldExpr, ctx),
             IndexAccessExpr indexExpr => $"{EmitExpr(indexExpr.Target, ctx)}[{EmitExpr(indexExpr.Index, ctx)}]",
             CallExpr callExpr => EmitCallExpr(callExpr, ctx),
+            LambdaExpr lambdaExpr => _model.TryGetLambdaId(lambdaExpr, out int lambdaId) ? $"psps_lambda_{lambdaId}" : "NULL",
             _ => "0"
         };
     }
@@ -64,6 +67,9 @@ public sealed partial class CCodeGenerator
         if (ctx.CurrentState is not null && ctx.CurrentState.Fields.ContainsKey(name))
             return $"self->{name}";
 
+        if (_symbols.Constants.ContainsKey(name))
+            return $"g_const_{name}";
+
         if (_symbols.Assets.ContainsKey(name))
             return $"g_asset_{name}";
 
@@ -72,6 +78,9 @@ public sealed partial class CCodeGenerator
 
         if (_symbols.Globals.TryGetValue(name, out var gSym) && gSym.Scope == MemoryScope.Global)
             return $"g_globals.{name}";
+
+        if (_symbols.Functions.TryGetValue(name, out var fnSym) && !fnSym.IsBuiltin)
+            return $"psps_fn_{name}";
 
         return name;
     }
@@ -320,7 +329,9 @@ public sealed partial class CCodeGenerator
                 };
             }
 
-            if (receiverType is ActorRefType actorRef)
+            if (receiverType is ActorRefType actorRef &&
+                _symbols.Actors.TryGetValue(actorRef.ActorName, out var actorSym) &&
+                actorSym.Methods.ContainsKey(method))
             {
                 var argStrings = new List<string>(callExpr.Arguments.Count + 2);
                 if (memberAccess.Target is SelfExpr && ctx.CurrentActor is not null)
@@ -341,36 +352,90 @@ public sealed partial class CCodeGenerator
 
                 return $"{actorRef.ActorName}_{method}({string.Join(", ", argStrings)})";
             }
+
+            if (_model.GetTypeOrDefault(memberAccess) is FunctionType fieldFnType)
+            {
+                string fieldCallee = EmitFieldAccessExpr(memberAccess, ctx);
+                return EmitFunctionPointerCall(fieldCallee, fieldFnType, callExpr.Arguments, ctx);
+            }
         }
 
         if (callExpr.Callee is IdentifierExpr funcId)
         {
             string name = funcId.Name;
 
-            if (ctx.CurrentActor is not null && ctx.CurrentActor.Methods.ContainsKey(name))
+            if (ctx.FrameArenaPointerLocals.Contains(name) || ctx.LocalVariables.Contains(name))
             {
-                var args = new List<string> { "self", "self_ref" };
-                args.AddRange(callExpr.Arguments.Select(a => EmitExpr(a, ctx)));
-                return $"{ctx.CurrentActor.Name}_{name}({string.Join(", ", args)})";
+                if (_model.GetTypeOrDefault(funcId) is FunctionType localFnType)
+                {
+                    return EmitFunctionPointerCall(EmitIdentifierExpr(funcId, ctx), localFnType, callExpr.Arguments, ctx);
+                }
             }
 
-            if (ctx.CurrentState is not null && ctx.CurrentState.Methods.ContainsKey(name))
+            if (ctx.CurrentActor is not null)
             {
-                var args = new List<string> { "self" };
-                args.AddRange(callExpr.Arguments.Select(a => EmitExpr(a, ctx)));
-                return $"State_{ctx.CurrentState.Name}_{name}({string.Join(", ", args)})";
+                if (ctx.CurrentActor.Methods.ContainsKey(name))
+                {
+                    var args = new List<string> { "self", "self_ref" };
+                    args.AddRange(callExpr.Arguments.Select(a => EmitExpr(a, ctx)));
+                    return $"{ctx.CurrentActor.Name}_{name}({string.Join(", ", args)})";
+                }
+                if (ctx.CurrentActor.Fields.TryGetValue(name, out var actorField) && actorField.Type is FunctionType actorFnType)
+                {
+                    return EmitFunctionPointerCall($"self->{name}", actorFnType, callExpr.Arguments, ctx);
+                }
             }
 
-            if (_symbols.Functions.TryGetValue(name, out var fnSym) && fnSym.IsBuiltin)
+            if (ctx.CurrentState is not null)
             {
-                return EmitBuiltinIntrinsicCall(name, callExpr.Arguments, ctx);
+                if (ctx.CurrentState.Methods.ContainsKey(name))
+                {
+                    var args = new List<string> { "self" };
+                    args.AddRange(callExpr.Arguments.Select(a => EmitExpr(a, ctx)));
+                    return $"State_{ctx.CurrentState.Name}_{name}({string.Join(", ", args)})";
+                }
+                if (ctx.CurrentState.Fields.TryGetValue(name, out var stateField) && stateField.Type is FunctionType stateFnType)
+                {
+                    return EmitFunctionPointerCall($"self->{name}", stateFnType, callExpr.Arguments, ctx);
+                }
             }
 
-            string joinedArgs = string.Join(", ", callExpr.Arguments.Select(a => EmitExpr(a, ctx)));
-            return $"psps_fn_{name}({joinedArgs})";
+            if (_symbols.Functions.TryGetValue(name, out var fnSym))
+            {
+                if (fnSym.IsBuiltin)
+                {
+                    return EmitBuiltinIntrinsicCall(name, callExpr.Arguments, ctx);
+                }
+
+                string joinedArgs = string.Join(", ", callExpr.Arguments.Select(a => EmitExpr(a, ctx)));
+                return $"psps_fn_{name}({joinedArgs})";
+            }
+
+            if (_symbols.Globals.TryGetValue(name, out var globalVar) && globalVar.Type is FunctionType globalFnType)
+            {
+                return EmitFunctionPointerCall(EmitIdentifierExpr(funcId, ctx), globalFnType, callExpr.Arguments, ctx);
+            }
+
+            string fallbackArgs = string.Join(", ", callExpr.Arguments.Select(a => EmitExpr(a, ctx)));
+            return $"psps_fn_{name}({fallbackArgs})";
+        }
+
+        if (_model.GetTypeOrDefault(callExpr.Callee) is FunctionType exprFnType)
+        {
+            return EmitFunctionPointerCall(EmitExpr(callExpr.Callee, ctx), exprFnType, callExpr.Arguments, ctx);
         }
 
         return "0";
+    }
+
+    private string EmitFunctionPointerCall(string calleeCode, FunctionType fnType, IReadOnlyList<Expr> args, EmissionContext ctx)
+    {
+        string joinedArgs = string.Join(", ", args.Select(a => EmitExpr(a, ctx)));
+        if (fnType.ReturnType == ResolvedType.Void)
+        {
+            return $"(({calleeCode}) != NULL ? ({calleeCode})({joinedArgs}) : (void)0)";
+        }
+        return $"({calleeCode})({joinedArgs})";
     }
 
     private string EmitBuiltinIntrinsicCall(string name, IReadOnlyList<Expr> args, EmissionContext ctx)
@@ -451,10 +516,85 @@ public sealed partial class CCodeGenerator
             "lerp" when emitted.Count == 3 =>
                 $"((float)({emitted[0]}) + ((float)({emitted[1]}) - (float)({emitted[0]})) * (float)({emitted[2]}))",
 
+            "vec2" when emitted.Count == 2 =>
+                $"vec2_make((float)({emitted[0]}), (float)({emitted[1]}))",
+            "vec3" when emitted.Count == 3 =>
+                $"vec3_make((float)({emitted[0]}), (float)({emitted[1]}), (float)({emitted[2]}))",
+            "rect" when emitted.Count == 4 =>
+                $"rect_make((float)({emitted[0]}), (float)({emitted[1]}), (float)({emitted[2]}), (float)({emitted[3]}))",
+
             "print" when emitted.Count >= 1 =>
                 $"printf(\"%s\\n\", {emitted[0]})",
 
             _ => $"/* intrinsic {name} */ (void)0"
+        };
+    }
+
+    private string FormatMatchPatternC(MatchPattern pattern) => pattern switch
+    {
+        EnumVariantPattern ev => $"{ev.EnumName}_{ev.VariantName}",
+        IntLiteralPattern il => il.Value.ToString(CultureInfo.InvariantCulture),
+        ConstPattern cp when _model.ResolvedConstPatterns.TryGetValue(cp, out var cv) => cv switch
+        {
+            IntConstValue icv => icv.Value.ToString(CultureInfo.InvariantCulture),
+            EnumConstValue ecv => $"{ecv.EnumName}_{ecv.VariantName}",
+            _ => "0"
+        },
+        _ => "0"
+    };
+
+    private string EmitMatchExpr(MatchExpr matchExpr, EmissionContext ctx)
+    {
+        if (matchExpr.Arms.Count == 0)
+            return "0";
+
+        if (matchExpr.Arms.Count == 1)
+            return $"({EmitExpr(matchExpr.Arms[0].Value, ctx)})";
+
+        string scrutineeCode = EmitExpr(matchExpr.Scrutinee, ctx);
+        string acc = $"({EmitExpr(matchExpr.Arms[^1].Value, ctx)})";
+
+        for (int i = matchExpr.Arms.Count - 2; i >= 0; i--)
+        {
+            var arm = matchExpr.Arms[i];
+            string armVal = EmitExpr(arm.Value, ctx);
+            if (arm.Patterns.Any(static p => p is WildcardPattern))
+            {
+                acc = $"({armVal})";
+                continue;
+            }
+
+            string cond = string.Join(
+                " || ",
+                arm.Patterns.Select(p => $"(({scrutineeCode}) == {FormatMatchPatternC(p)})")
+            );
+            acc = $"(({cond}) ? ({armVal}) : ({acc}))";
+        }
+
+        return acc;
+    }
+
+    private static string FormatConstValueC(ResolvedType type, ConstValue value)
+    {
+        return value switch
+        {
+            IntConstValue iv => type == ResolvedType.F32
+                ? CSourceWriter.FormatFloat(iv.Value)
+                : $"({CTypeMapper.FormatCType(type)}){iv.Value.ToString(CultureInfo.InvariantCulture)}",
+            FloatConstValue fv => CSourceWriter.FormatFloat(fv.Value),
+            BoolConstValue bv => bv.Value ? "true" : "false",
+            ColorConstValue cv => CSourceWriter.FormatColor(cv.AbgrValue),
+            TimeConstValue tv => $"{{ .remaining = {CSourceWriter.FormatFloat(tv.Seconds)}, .duration = {CSourceWriter.FormatFloat(tv.Seconds)} }}",
+            StringConstValue sv => $"\"{CTypeMapper.EscapeCString(sv.Value)}\"",
+            EnumConstValue ev => $"{ev.EnumName}_{ev.VariantName}",
+            VecConstValue vv => vv.Components.Count switch
+            {
+                2 => $"{{ .x = {CSourceWriter.FormatFloat(vv.Components[0])}, .y = {CSourceWriter.FormatFloat(vv.Components[1])} }}",
+                3 => $"{{ .x = {CSourceWriter.FormatFloat(vv.Components[0])}, .y = {CSourceWriter.FormatFloat(vv.Components[1])}, .z = {CSourceWriter.FormatFloat(vv.Components[2])} }}",
+                4 => $"{{ .x = {CSourceWriter.FormatFloat(vv.Components[0])}, .y = {CSourceWriter.FormatFloat(vv.Components[1])}, .w = {CSourceWriter.FormatFloat(vv.Components[2])}, .h = {CSourceWriter.FormatFloat(vv.Components[3])} }}",
+                _ => "{ 0 }"
+            },
+            _ => "0"
         };
     }
 

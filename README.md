@@ -1,4 +1,4 @@
-# PSPScript (v0.2)
+# PSPScript (v0.3)
 
 A C# (.NET 10) transpiler for **PSPScript (`.psps`)**, a domain-specific game scripting language engineered for **Sony PlayStation Portable (PSP)** homebrew development. It compiles high-level, game-oriented scripts down to clean, static, zero-heap-allocation **C99** targeting **PSPSDK (`psp-gcc` + `psp-prxgen`)** and a modular STB-style **SDL2** runtime (`EBOOT.PBP` for PSP/PPSSPP, plus native Linux desktop previews).
 
@@ -69,10 +69,16 @@ See the full modular playable game in [examples/pong/main.psps](examples/pong/ma
 
 ### Install Globally (Self-Contained Binary)
 
-Bundle the compiler with the `.NET 10` runtime, `StdLib/`, `Runtime/`, and `Makefile` into `~/.local/share/pspscript` and link `~/.local/bin/pspscript`:
+Bundle the compiler with the `.NET 10` runtime, `StdLib/`, `Runtime/`, and `Makefile` into `~/.local/share/pspscript`, link `~/.local/bin/pspscript`, and install/link the bundled VS Code extension (`~/.vscode/extensions/pspscript-*`):
 
 ```bash
 ./install.sh
+
+# Later, after pulling or editing the compiler, atomically update the installed binary & VS Code extension:
+./update.sh            # Rebuild from current working tree & sync VS Code extension
+./update.sh --pull     # git pull --ff-only, then rebuild & swap
+./update.sh --test     # Run xUnit test suite before updating
+# Pass --no-vscode to either script to skip the VS Code extension step
 ```
 
 Once installed, you can run `pspscript` from **any** project directory without the `.NET` SDK:
@@ -112,7 +118,7 @@ dotnet run -- examples/pong/main.psps --check --dump-ast
 
 ## VS Code Extension & Language Server (LSP)
 
-Install the bundled `.psps` extension from [vscode-pspscript/](vscode-pspscript/README.md) for syntax highlighting, snippets, **real-time syntax & semantic diagnostics**, **context-aware autocomplete** (`.`, `import`, `ref<`, enums, structs, tilemaps, audio), and **hover signatures**:
+Running `./install.sh` or `./update.sh` installs and updates the bundled `.psps` extension ([vscode-pspscript/](vscode-pspscript/README.md)) automatically. If you prefer manual setup for syntax highlighting, snippets, **real-time syntax & semantic diagnostics**, **Go to Definition**, **Signature Help**, **Document Symbols**, **context-aware autocomplete**, and **hover signatures**:
 
 ```bash
 # 1. Build the PSPScript compiler (embeds the `--lsp` Language Server)
@@ -122,7 +128,7 @@ dotnet build
 cd vscode-pspscript && npm install && cd ..
 
 # 3. Symlink the extension into VS Code
-mkdir -p ~/.vscode/extensions && ln -sfn "$(pwd)/vscode-pspscript" ~/.vscode/extensions/pspscript-0.2.0
+mkdir -p ~/.vscode/extensions && ln -sfn "$(pwd)/vscode-pspscript" ~/.vscode/extensions/pspscript-0.3.0
 ```
 
 Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highlighting and the Language Server on `.psps` files.
@@ -146,7 +152,7 @@ Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highl
 | `examples/` | Modular `.psps` projects: [Pong](examples/pong/main.psps), [Sprite Demo](examples/sprite/main.psps), and [Animation Demo](examples/anim/main.psps) |
 | `docs/` | [Language Tutorial](docs/tutorial.md) & [EBNF Grammar](docs/grammar.md) |
 | `vscode-pspscript/` | VS Code extension providing syntax highlighting, snippets, and the PSPScript LSP client |
-| `install.sh` | Self-contained single-file `linux-x64` installer bundling the `.NET 10` runtime, `StdLib/`, `Runtime/`, and `Makefile` |
+| `install.sh` & `update.sh` | Self-contained single-file `linux-x64` installer & atomic updater bundling the `.NET 10` runtime, `StdLib/`, `Runtime/`, and `Makefile` |
 | `Makefile` & `docker-compose.yml` | Podman/PSPSDK cross-compilation (`psp-gcc` → `psp-prxgen` → `EBOOT.PBP`) and desktop preview targets |
 
 ---
@@ -155,9 +161,9 @@ Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highl
 
 | Example | Entry Point | Showcased Features |
 | :--- | :--- | :--- |
-| **PSP Pong** | [examples/pong/main.psps](examples/pong/main.psps) | Multi-file `import` + `import input`, compile-time baked WAV SFX (`sfx_chip`, `sfx_click`, `sfx_hit`, `sfx_score`), built-in `rect.overlaps` / `rect.center`, range `for i in 0..12`, `MainMenu` with message-driven `Button[4]`, difficulty selector, `Ball[4]` pool, `PaddleBounce` messages, bitmap font HUD, `save_game` / `load_game` |
-| **Sprite Demo** | [examples/sprite/main.psps](examples/sprite/main.psps) | Compile-time baked PNGs (`Free_Chicken_House.png`, `Egg_item.png`), `import input` + `dpad_vector()`, `sprite(...)`, tint cycling via `CycleTint` message, bobbing pooled `Egg[8]`, `temp var` normalized movement |
-| **Animation Demo** | [examples/anim/main.psps](examples/anim/main.psps) | Baked spritesheets (`Basic Charakter Spritesheet.png`, `Free Chicken Sprites.png`), `import input` + `dpad_vector()`, 4-directional `draw_subsprite` animation with `timer` frame clocks, pooled `Chicken[6]` AI + `Startle` message, 2D camera tracking |
+| **PSP Pong** | [examples/pong/main.psps](examples/pong/main.psps) | Multi-file `import` + `import input`, compile-time `const` pool capacities & `match` expressions, ternary `?:`, field type inference & `vec2`/`rect` constructors, baked WAV SFX (`sfx_chip`, `sfx_click`, `sfx_hit`, `sfx_score`), `rect.overlaps` / `rect.center`, range `for i in 0..12`, `MainMenu` with message-driven `Button[MAX_BUTTONS]`, `Ball[MAX_BALLS]` pool, `PaddleBounce` messages, bitmap font HUD, `save_game` / `load_game` |
+| **Sprite Demo** | [examples/sprite/main.psps](examples/sprite/main.psps) | Compile-time baked PNGs (`Free_Chicken_House.png`, `Egg_item.png`), `import input` + `dpad_vector()`, field type inference & `vec2(...)`, `match` expression tint cycling via `CycleTint` message, bobbing pooled `Egg[8]`, `temp var` normalized movement |
+| **Animation Demo** | [examples/anim/main.psps](examples/anim/main.psps) | Baked spritesheets (`Basic Charakter Spritesheet.png`, `Free Chicken Sprites.png`), `import input` + `dpad_vector()`, field type inference, ternary `?:` & `rect(...)`, 4-directional `draw_subsprite` animation with `timer` frame clocks, pooled `Chicken[6]` AI + `Startle` message, 2D camera tracking |
 
 ---
 
@@ -182,7 +188,7 @@ Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highl
 * [x] VS Code Syntax Highlighting Extension & Snippets
 * [x] Language Tutorial & Modular Examples (`examples/pong`, `examples/sprite`, `examples/anim`)
 
-### v0.2 (Current Release)
+### v0.2
 * [x] Bare `StdLib` Module Resolution (`import input`, `import collision`) & Project-Local Override Support
 * [x] Unified `for` Loops (`for cond { ... }` & `for i in start..end { ... }`, removing `while`) & `break` Statement
 * [x] Full Bitwise Operator Suite (`&`, `|`, `^`, `~`, `<<`, `>>` and compound assignments)
@@ -196,12 +202,13 @@ Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highl
 * [x] Self-Contained Single-File Global Installer (`install.sh` bundling the `.NET 10` runtime)
 * [x] Automated Unit Test Suite (`tests/PspScript.Tests`)
 
-### v0.3 (Planned)
-* [ ] Compile-Time Constants (`const NAME[: type] = expr`, usable in expressions, array/pool sizes, and `match` patterns)
-* [ ] Ternary Conditional Expression (`cond ? a : b`)
-* [ ] Loop Ergonomics (`continue` statement & inclusive ranges `0..=10`)
-* [ ] Field Type Inference & Typed Game Constructors (`vec2(x, y)`, `vec3(x, y, z)`, `rect(x, y, w, h)`)
-* [ ] Enhanced `match` (multi-pattern `|` arms, `const` patterns, and `match` expressions)
+### v0.3 (Current Release)
+* [x] Compile-Time Constants (`const NAME[: type] = expr`, usable in expressions, array/pool sizes, and `match` patterns)
+* [x] Ternary Conditional Expression (`cond ? a : b`)
+* [x] Loop Ergonomics (`continue` statement & inclusive ranges `0..=10`)
+* [x] Field Type Inference & Typed Game Constructors (`vec2(x, y)`, `vec3(x, y, z)`, `rect(x, y, w, h)`)
+* [x] Enhanced `match` (multi-pattern `|` arms, `const` patterns, and `match` expressions)
+* [x] First-Class Function Types (`fn(T1, T2) -> R`) & Zero-Heap Non-Capturing Lambdas (`(x) => x * 2.0`, null-safe `void` callbacks)
 
 ---
 

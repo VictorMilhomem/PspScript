@@ -13,11 +13,11 @@ public static class PspParser
     private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
     {
         "import", "game", "asset", "message", "struct", "enum", "actor", "state",
-        "global", "level", "temp", "var", "fn",
+        "const", "global", "level", "temp", "var", "fn",
         "init", "update", "draw", "exit", "on",
         "int", "u8", "u16", "u32", "f32", "bool", "void",
         "vec2", "vec3", "rect", "color", "timer", "ref",
-        "if", "else", "match", "for", "each", "in", "break", "return",
+        "if", "else", "match", "for", "each", "in", "break", "continue", "return",
         "send", "spawn", "destroy", "goto",
         "true", "false", "null", "self"
     };
@@ -31,10 +31,324 @@ public static class PspParser
     
     public static readonly Parser<ProgramNode> CompiledProgramParser = BuildProgramParser();
   
-    public static bool TryParse(string source, out ProgramNode? program, out ParseError? error)
+    public static bool TryParse(string source, out ProgramNode? program, out ParseError? error, string? filePath = null)
     {
-        return CompiledProgramParser.TryParse(source, out program, out error);
+        bool ok = CompiledProgramParser.TryParse(source, out program, out error);
+        if (ok && program is not null && !string.IsNullOrEmpty(filePath))
+        {
+            program = StampFilePath(program, filePath);
+        }
+        return ok;
     }
+
+    public static ProgramNode StampFilePath(ProgramNode program, string filePath)
+    {
+        return (ProgramNode)StampNode(program, filePath);
+    }
+
+    private static AstNode StampNode(AstNode node, string filePath)
+    {
+        var span = node.Span with { FilePath = filePath };
+        return node switch
+        {
+            ProgramNode p => p with
+            {
+                Span = span,
+                Declarations = p.Declarations.Select(d => (TopDecl)StampNode(d, filePath)).ToList()
+            },
+            AssetDecl a => a with
+            {
+                Span = span,
+                Options = a.Options.Select(o => (NamedArg)StampNode(o, filePath)).ToList()
+            },
+            MessageDecl m => m with
+            {
+                Span = span,
+                Fields = m.Fields.Select(f => (FieldDecl)StampNode(f, filePath)).ToList()
+            },
+            StructDecl s => s with
+            {
+                Span = span,
+                Fields = s.Fields.Select(f => (FieldDecl)StampNode(f, filePath)).ToList()
+            },
+            ActorDecl act => act with
+            {
+                Span = span,
+                PoolCapacityExpr = act.PoolCapacityExpr is not null ? (Expr)StampNode(act.PoolCapacityExpr, filePath) : null,
+                Fields = act.Fields.Select(f => (FieldDecl)StampNode(f, filePath)).ToList(),
+                Hooks = act.Hooks.Select(h => (LifecycleHook)StampNode(h, filePath)).ToList(),
+                Handlers = act.Handlers.Select(h => (MessageHandler)StampNode(h, filePath)).ToList(),
+                Methods = act.Methods.Select(fn => (FuncDecl)StampNode(fn, filePath)).ToList()
+            },
+            StateDecl st => st with
+            {
+                Span = span,
+                Fields = st.Fields.Select(f => (FieldDecl)StampNode(f, filePath)).ToList(),
+                Hooks = st.Hooks.Select(h => (LifecycleHook)StampNode(h, filePath)).ToList(),
+                Handlers = st.Handlers.Select(h => (MessageHandler)StampNode(h, filePath)).ToList(),
+                Methods = st.Methods.Select(fn => (FuncDecl)StampNode(fn, filePath)).ToList()
+            },
+            ConstDecl cd => cd with
+            {
+                Span = span,
+                ExplicitType = cd.ExplicitType is not null ? (TypeRef)StampNode(cd.ExplicitType, filePath) : null,
+                Initializer = (Expr)StampNode(cd.Initializer, filePath)
+            },
+            GlobalVarDecl g => g with
+            {
+                Span = span,
+                Explicittype = g.Explicittype is not null ? (TypeRef)StampNode(g.Explicittype, filePath) : null,
+                Initializer = g.Initializer is not null ? (Expr)StampNode(g.Initializer, filePath) : null
+            },
+            FuncDecl fn => fn with
+            {
+                Span = span,
+                Parameters = fn.Parameters.Select(p => (ParamDecl)StampNode(p, filePath)).ToList(),
+                ReturnType = (TypeRef)StampNode(fn.ReturnType, filePath),
+                Body = (BlockStmt)StampNode(fn.Body, filePath)
+            },
+            ParamDecl pd => pd with
+            {
+                Span = span,
+                Type = (TypeRef)StampNode(pd.Type, filePath)
+            },
+            FieldDecl fd => fd with
+            {
+                Span = span,
+                Type = fd.Type is not null ? (TypeRef)StampNode(fd.Type, filePath) : null,
+                DefaultValue = fd.DefaultValue is not null ? (Expr)StampNode(fd.DefaultValue, filePath) : null
+            },
+            LifecycleHook lh => lh with
+            {
+                Span = span,
+                Parameters = lh.Parameters.Select(p => (ParamDecl)StampNode(p, filePath)).ToList(),
+                Body = (BlockStmt)StampNode(lh.Body, filePath)
+            },
+            MessageHandler mh => mh with
+            {
+                Span = span,
+                Body = (BlockStmt)StampNode(mh.Body, filePath)
+            },
+            NamedArg na => na with
+            {
+                Span = span,
+                Value = (Expr)StampNode(na.Value, filePath)
+            },
+            FixedArrayTypeRef fa => fa with
+            {
+                Span = span,
+                LengthExpr = (Expr)StampNode(fa.LengthExpr, filePath),
+                ElementType = (TypeRef)StampNode(fa.ElementType, filePath)
+            },
+            FunctionTypeRef ft => ft with
+            {
+                Span = span,
+                ParameterTypes = ft.ParameterTypes.Select(p => (TypeRef)StampNode(p, filePath)).ToList(),
+                ReturnType = (TypeRef)StampNode(ft.ReturnType, filePath)
+            },
+            BlockStmt blk => blk with
+            {
+                Span = span,
+                Statements = blk.Statements.Select(s => (Stmt)StampNode(s, filePath)).ToList()
+            },
+            LocalVarStmt lv => lv with
+            {
+                Span = span,
+                ExplicitType = lv.ExplicitType is not null ? (TypeRef)StampNode(lv.ExplicitType, filePath) : null,
+                Initializer = lv.Initializer is not null ? (Expr)StampNode(lv.Initializer, filePath) : null
+            },
+            LocalConstStmt lc => lc with
+            {
+                Span = span,
+                ExplicitType = lc.ExplicitType is not null ? (TypeRef)StampNode(lc.ExplicitType, filePath) : null,
+                Initializer = (Expr)StampNode(lc.Initializer, filePath)
+            },
+            AssignStmt asg => asg with
+            {
+                Span = span,
+                Target = (Expr)StampNode(asg.Target, filePath),
+                Value = (Expr)StampNode(asg.Value, filePath)
+            },
+            IfStmt ifs => ifs with
+            {
+                Span = span,
+                Condition = (Expr)StampNode(ifs.Condition, filePath),
+                ThenBranch = (BlockStmt)StampNode(ifs.ThenBranch, filePath),
+                ElseBranch = ifs.ElseBranch is not null ? (Stmt)StampNode(ifs.ElseBranch, filePath) : null
+            },
+            MatchStmt ms => ms with
+            {
+                Span = span,
+                Scrutinee = (Expr)StampNode(ms.Scrutinee, filePath),
+                Arms = ms.Arms.Select(a => (MatchArm)StampNode(a, filePath)).ToList()
+            },
+            MatchArm ma => ma with
+            {
+                Span = span,
+                Patterns = ma.Patterns.Select(p => (MatchPattern)StampNode(p, filePath)).ToList(),
+                Body = (Stmt)StampNode(ma.Body, filePath)
+            },
+            MatchExpr me => me with
+            {
+                Span = span,
+                Scrutinee = (Expr)StampNode(me.Scrutinee, filePath),
+                Arms = me.Arms.Select(a => (MatchExprArm)StampNode(a, filePath)).ToList()
+            },
+            MatchExprArm mea => mea with
+            {
+                Span = span,
+                Patterns = mea.Patterns.Select(p => (MatchPattern)StampNode(p, filePath)).ToList(),
+                Value = (Expr)StampNode(mea.Value, filePath)
+            },
+            ForStmt fs => fs with
+            {
+                Span = span,
+                Condition = (Expr)StampNode(fs.Condition, filePath),
+                Body = (BlockStmt)StampNode(fs.Body, filePath)
+            },
+            ForRangeStmt fr => fr with
+            {
+                Span = span,
+                Start = (Expr)StampNode(fr.Start, filePath),
+                End = (Expr)StampNode(fr.End, filePath),
+                Body = (BlockStmt)StampNode(fr.Body, filePath)
+            },
+            ForEachStmt fe => fe with
+            {
+                Span = span,
+                Body = (BlockStmt)StampNode(fe.Body, filePath)
+            },
+            ReturnStmt rs => rs with
+            {
+                Span = span,
+                Value = rs.Value is not null ? (Expr)StampNode(rs.Value, filePath) : null
+            },
+            SendStmt snd => snd with
+            {
+                Span = span,
+                Target = (Expr)StampNode(snd.Target, filePath),
+                Arguments = snd.Arguments.Select(a => (NamedArg)StampNode(a, filePath)).ToList()
+            },
+            SpawnStmt spw => spw with
+            {
+                Span = span,
+                Initializers = spw.Initializers.Select(a => (NamedArg)StampNode(a, filePath)).ToList()
+            },
+            DestroyStmt dst => dst with
+            {
+                Span = span,
+                Target = (Expr)StampNode(dst.Target, filePath)
+            },
+            ExprStmt es => es with
+            {
+                Span = span,
+                Expression = (Expr)StampNode(es.Expression, filePath)
+            },
+            VecLiteralExpr vl => vl with
+            {
+                Span = span,
+                Components = vl.Components.Select(c => (Expr)StampNode(c, filePath)).ToList()
+            },
+            UnaryExpr ue => ue with
+            {
+                Span = span,
+                Operand = (Expr)StampNode(ue.Operand, filePath)
+            },
+            BinaryExpr be => be with
+            {
+                Span = span,
+                Left = (Expr)StampNode(be.Left, filePath),
+                Right = (Expr)StampNode(be.Right, filePath)
+            },
+            TernaryExpr te => te with
+            {
+                Span = span,
+                Condition = (Expr)StampNode(te.Condition, filePath),
+                WhenTrue = (Expr)StampNode(te.WhenTrue, filePath),
+                WhenFalse = (Expr)StampNode(te.WhenFalse, filePath)
+            },
+            CallExpr ce => ce with
+            {
+                Span = span,
+                Callee = (Expr)StampNode(ce.Callee, filePath),
+                Arguments = ce.Arguments.Select(a => (Expr)StampNode(a, filePath)).ToList()
+            },
+            FieldAccessExpr fae => fae with
+            {
+                Span = span,
+                Target = (Expr)StampNode(fae.Target, filePath)
+            },
+            IndexAccessExpr iae => iae with
+            {
+                Span = span,
+                Target = (Expr)StampNode(iae.Target, filePath),
+                Index = (Expr)StampNode(iae.Index, filePath)
+            },
+            LambdaParam lp => lp with
+            {
+                Span = span,
+                ExplicitType = lp.ExplicitType is not null ? (TypeRef)StampNode(lp.ExplicitType, filePath) : null
+            },
+            LambdaExpr le => le with
+            {
+                Span = span,
+                Parameters = le.Parameters.Select(p => (LambdaParam)StampNode(p, filePath)).ToList(),
+                BodyExpr = le.BodyExpr is not null ? (Expr)StampNode(le.BodyExpr, filePath) : null,
+                BodyStmt = le.BodyStmt is not null ? (Stmt)StampNode(le.BodyStmt, filePath) : null
+            },
+            _ => node with { Span = span }
+        };
+    }
+
+    private sealed class SpanTrackingParser<T> : Parser<T> where T : AstNode
+    {
+        private readonly Parser<T> _inner;
+
+        public SpanTrackingParser(Parser<T> inner)
+        {
+            _inner = inner;
+        }
+
+        public override bool Parse(ParseContext context, ref ParseResult<T> result)
+        {
+            context.SkipWhiteSpace();
+            var start = context.Scanner.Cursor.Position;
+            if (!_inner.Parse(context, ref result))
+                return false;
+
+            var end = context.Scanner.Cursor.Position;
+            int len = ComputeSpanLength(context.Scanner.Buffer, start.Offset, end.Offset, start.Line, end.Line);
+            if (result.Value is not null)
+            {
+                result.Value = result.Value with { Span = new SourceSpan(start.Line, start.Column, len) };
+            }
+            return true;
+        }
+
+        private static int ComputeSpanLength(string buffer, int startOffset, int endOffset, int startLine, int endLine)
+        {
+            if (startOffset < 0 || startOffset >= buffer.Length)
+                return 1;
+
+            if (endLine == startLine && endOffset > startOffset)
+                return endOffset - startOffset;
+
+            int maxEnd = Math.Min(buffer.Length, endOffset > startOffset ? endOffset : buffer.Length);
+            int pos = startOffset;
+            while (pos < maxEnd && buffer[pos] != '\r' && buffer[pos] != '\n' && buffer[pos] != '{')
+            {
+                pos++;
+            }
+            while (pos > startOffset && char.IsWhiteSpace(buffer[pos - 1]))
+            {
+                pos--;
+            }
+            return Math.Max(1, pos - startOffset);
+        }
+    }
+
+    private static Parser<T> WithSpan<T>(Parser<T> parser) where T : AstNode =>
+        new SpanTrackingParser<T>(parser);
 
     private static Parser<string> Keyword(string word) =>
         Terms.Keyword(word, IdentifierPartChars)
@@ -64,7 +378,11 @@ public static class PspParser
         // Type System (TypeRef)
         // ====================================================================
 
+        var expr = Deferred<Expr>();
         var typeRef = Deferred<TypeRef>();
+        var stmt = Deferred<Stmt>();
+        var blockStmt = Deferred<BlockStmt>();
+        var lambdaBodyStmt = Deferred<Stmt>();
 
         // ref<Enemy>
         var actorRefType = Keyword("ref")
@@ -73,14 +391,24 @@ public static class PspParser
             .AndSkip(Terms.Char('>').ElseError("Expected '>' closing ref type"))
             .Then<TypeRef>(static (context, actorName) => new ActorRefTypeRef(actorName));
 
-        // [32]Bullet
+        // [32]Bullet or [MAX_TILES]u8
         var fixedArrayType = Between(
                 Terms.Char('['),
-                intLiteral.ElseError("Expected constant integer capacity inside '[...]'"),
+                expr.ElseError("Expected constant integer expression inside '[...]'"),
                 Terms.Char(']').ElseError("Expected ']' closing fixed array length")
             )
             .And(typeRef)
             .Then<TypeRef>(static (context, x) => new FixedArrayTypeRef(x.Item1, x.Item2));
+
+        // fn(f32, f32) -> f32  or  fn()  (shorthand for fn() -> void)
+        var functionTypeRef = Keyword("fn")
+            .SkipAnd(Between(
+                Terms.Char('(').ElseError("Expected '(' after 'fn' in function type"),
+                Separated(Terms.Char(','), typeRef, min: 0),
+                Terms.Char(')').ElseError("Expected ')' closing function type parameters")
+            ))
+            .And(Terms.Text("->").SkipAnd(typeRef).Else(new BuiltinTypeRef("void")))
+            .Then<TypeRef>(static (context, x) => new FunctionTypeRef(x.Item1, x.Item2));
 
         // Built-in or user-defined type name
         var namedOrBuiltinType = rawIdentifier
@@ -88,13 +416,11 @@ public static class PspParser
                 ? new BuiltinTypeRef(name)
                 : new NamedTypeRef(name));
 
-        typeRef.Parser = OneOf(actorRefType, fixedArrayType, namedOrBuiltinType);
+        typeRef.Parser = WithSpan(OneOf(actorRefType, fixedArrayType, functionTypeRef, namedOrBuiltinType));
 
         // ====================================================================
         // Expressions & PSP Literals
         // ====================================================================
-
-        var expr = Deferred<Expr>();
 
         // #RRGGBB or #RRGGBBAA -> packed into PSP native ABGR8888 uint
         var hexColorExpr = Terms.Char('#')
@@ -158,6 +484,58 @@ public static class PspParser
         var strExpr = stringLiteral.Then<Expr>(static (context, s) => new StringLiteralExpr(s));
         var idExpr = identifier.Then<Expr>(static (context, name) => new IdentifierExpr(name));
 
+        // Match patterns (shared by match statements and match expressions)
+        var wildcardPattern = Keyword("_")
+            .Then<MatchPattern>(static (context, _) => new WildcardPattern());
+
+        var enumVariantPattern = identifier
+            .AndSkip(Terms.Char('.'))
+            .And(identifier.ElseError("Expected enum variant name after '.'"))
+            .Then<MatchPattern>(static (context, x) => new EnumVariantPattern(x.Item1, x.Item2));
+
+        var signedIntPattern = Terms.Char('-').ThenElse(static (_, _) => true, false)
+            .And(intLiteral)
+            .Then<MatchPattern>(static (context, x) => new IntLiteralPattern(x.Item1 ? -x.Item2 : x.Item2));
+
+        var constPattern = identifier
+            .Then<MatchPattern>(static (context, name) => new ConstPattern(name));
+
+        var matchPattern = WithSpan(OneOf(wildcardPattern, enumVariantPattern, signedIntPattern, constPattern));
+
+        var matchPatternList = Separated(
+            Not(Terms.Text("||")).SkipAnd(Terms.Char('|')),
+            matchPattern,
+            min: 1
+        );
+
+        var matchExprArm = WithSpan(matchPatternList
+            .AndSkip(Terms.Text("=>").ElseError("Expected '=>' after match pattern"))
+            .And(expr)
+            .AndSkip(ZeroOrOne(Terms.Char(',')))
+            .Then(static (context, x) => new MatchExprArm(x.Item1, x.Item2)));
+
+        var matchExpr = Keyword("match")
+            .SkipAnd(expr)
+            .And(Between(
+                Terms.Char('{'),
+                ZeroOrMany(matchExprArm),
+                Terms.Char('}').ElseError("Expected '}' closing match expression")
+            ))
+            .Then<Expr>(static (context, x) => new MatchExpr(x.Item1, x.Item2));
+
+        // Typed game constructors: vec2(x, y), vec3(x, y, z), rect(x, y, w, h)
+        var gameTypeCtorExpr = OneOf(
+                Keyword("vec2").Then(static (_, _) => "vec2"),
+                Keyword("vec3").Then(static (_, _) => "vec3"),
+                Keyword("rect").Then(static (_, _) => "rect")
+            )
+            .And(Between(
+                Terms.Char('('),
+                Separated(Terms.Char(','), expr, min: 0),
+                Terms.Char(')').ElseError("Expected ')' closing constructor arguments")
+            ))
+            .Then<Expr>(static (context, x) => new CallExpr(new IdentifierExpr(x.Item1), x.Item2));
+
         // { x, y } or { x, y, z }
         var vecLiteralExpr = Between(
                 Terms.Char('{'),
@@ -166,17 +544,40 @@ public static class PspParser
             )
             .Then<Expr>(static (context, list) => new VecLiteralExpr(list));
 
-        var primaryExpr = OneOf(
+        // Non-capturing arrow lambda: () => goto Match, (x: f32) => x * 2.0, (a, b) => { ... }
+        var lambdaParam = WithSpan(identifier
+            .And(Terms.Char(':').SkipAnd(typeRef).ThenElse<TypeRef?>(static (context, t) => t, null))
+            .Then(static (context, x) => new LambdaParam(x.Item1, x.Item2)));
+
+        var lambdaBody = OneOf(
+            blockStmt.Then<(Expr? Expr, Stmt? Stmt)>(static (context, b) => (null, b)),
+            lambdaBodyStmt.Then<(Expr? Expr, Stmt? Stmt)>(static (context, s) => (null, s)),
+            expr.Then<(Expr? Expr, Stmt? Stmt)>(static (context, e) => (e, null))
+        );
+
+        var lambdaExpr = Between(
+                Terms.Char('('),
+                Separated(Terms.Char(','), lambdaParam, min: 0),
+                Terms.Char(')')
+            )
+            .AndSkip(Terms.Text("=>"))
+            .And(lambdaBody.ElseError("Expected lambda body after '=>'"))
+            .Then<Expr>(static (context, x) => new LambdaExpr(x.Item1, x.Item2.Expr, x.Item2.Stmt));
+
+        var primaryExpr = WithSpan(OneOf(
             hexColorExpr,
             numericExpr,
             strExpr,
             boolExpr,
             nullExpr,
             selfExpr,
+            matchExpr,
+            gameTypeCtorExpr,
             vecLiteralExpr,
+            lambdaExpr,
             Between(Terms.Char('('), expr, Terms.Char(')').ElseError("Expected ')'")),
             idExpr
-        );
+        ));
 
         // Postfix suffixes: call `(...)`, field `.x`, index `[i]`
         var callSuffix = Between(
@@ -184,19 +585,19 @@ public static class PspParser
                 Separated(Terms.Char(','), expr, min: 0),
                 Terms.Char(')').ElseError("Expected ')' after arguments")
             )
-            .Then<Func<Expr, Expr>>(static (context, args) => target => new CallExpr(target, args));
+            .Then<Func<Expr, Expr>>(static (context, args) => target => new CallExpr(target, args) { Span = target.Span });
 
         var fieldSuffix = Not(Terms.Text(".."))
             .SkipAnd(Terms.Char('.'))
             .SkipAnd(rawIdentifier.ElseError("Expected field or method name after '.'"))
-            .Then<Func<Expr, Expr>>(static (context, field) => target => new FieldAccessExpr(target, field));
+            .Then<Func<Expr, Expr>>(static (context, field) => target => new FieldAccessExpr(target, field) { Span = target.Span });
 
         var indexSuffix = Between(
                 Terms.Char('['),
                 expr,
                 Terms.Char(']').ElseError("Expected ']' after index expression")
             )
-            .Then<Func<Expr, Expr>>(static (context, idx) => target => new IndexAccessExpr(target, idx));
+            .Then<Func<Expr, Expr>>(static (context, idx) => target => new IndexAccessExpr(target, idx) { Span = target.Span });
 
         var postfixExpr = primaryExpr
             .And(ZeroOrMany(OneOf(callSuffix, fieldSuffix, indexSuffix)))
@@ -212,73 +613,86 @@ public static class PspParser
 
         // Unary operators: `-x`, `!flag`, `~mask`
         var unaryExpr = Deferred<Expr>();
-        unaryExpr.Parser = OneOf(
+        unaryExpr.Parser = WithSpan(OneOf(
             Terms.Char('-').SkipAnd(unaryExpr).Then<Expr>(static (context, operand) => new UnaryExpr(UnaryOp.Negate, operand)),
             Terms.Char('!').SkipAnd(unaryExpr).Then<Expr>(static (context, operand) => new UnaryExpr(UnaryOp.Not, operand)),
             Terms.Char('~').SkipAnd(unaryExpr).Then<Expr>(static (context, operand) => new UnaryExpr(UnaryOp.BitNot, operand)),
             postfixExpr
-        );
+        ));
 
         // Precedence climbing (highest to lowest, matching C99)
         var factorExpr = unaryExpr.LeftAssociative(
-            (Terms.Text("*"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Mul, b)),
-            (Terms.Text("/"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Div, b)),
-            (Terms.Text("%"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Mod, b))
+            (Terms.Text("*"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Mul, b) { Span = a.Span }),
+            (Terms.Text("/"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Div, b) { Span = a.Span }),
+            (Terms.Text("%"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Mod, b) { Span = a.Span })
         );
 
         var termExpr = factorExpr.LeftAssociative(
-            (Terms.Text("+"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Add, b)),
-            (Terms.Text("-"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Sub, b))
+            (Terms.Text("+"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Add, b) { Span = a.Span }),
+            (Terms.Text("-"), static (context, a, b) => new BinaryExpr(a, BinaryOp.Sub, b) { Span = a.Span })
         );
 
         var shiftExpr = termExpr.LeftAssociative(
-            (Terms.Text("<<"), static (context, a, b) => new BinaryExpr(a, BinaryOp.ShiftLeft, b)),
-            (Terms.Text(">>"), static (context, a, b) => new BinaryExpr(a, BinaryOp.ShiftRight, b))
+            (Terms.Text("<<"), static (context, a, b) => new BinaryExpr(a, BinaryOp.ShiftLeft, b) { Span = a.Span }),
+            (Terms.Text(">>"), static (context, a, b) => new BinaryExpr(a, BinaryOp.ShiftRight, b) { Span = a.Span })
         );
 
         var comparisonExpr = shiftExpr.LeftAssociative(
-            (Terms.Text("<="), static (context, a, b) => new BinaryExpr(a, BinaryOp.LessEqual, b)),
-            (Terms.Text(">="), static (context, a, b) => new BinaryExpr(a, BinaryOp.GreaterEqual, b)),
-            (Terms.Text("<"),  static (context, a, b) => new BinaryExpr(a, BinaryOp.Less, b)),
-            (Terms.Text(">"),  static (context, a, b) => new BinaryExpr(a, BinaryOp.Greater, b))
+            (Terms.Text("<="), static (context, a, b) => new BinaryExpr(a, BinaryOp.LessEqual, b) { Span = a.Span }),
+            (Terms.Text(">="), static (context, a, b) => new BinaryExpr(a, BinaryOp.GreaterEqual, b) { Span = a.Span }),
+            (Terms.Text("<"),  static (context, a, b) => new BinaryExpr(a, BinaryOp.Less, b) { Span = a.Span }),
+            (Terms.Text(">"),  static (context, a, b) => new BinaryExpr(a, BinaryOp.Greater, b) { Span = a.Span })
         );
 
         var equalityExpr = comparisonExpr.LeftAssociative(
-            (Terms.Text("=="), static (context, a, b) => new BinaryExpr(a, BinaryOp.Equal, b)),
-            (Terms.Text("!="), static (context, a, b) => new BinaryExpr(a, BinaryOp.NotEqual, b))
+            (Terms.Text("=="), static (context, a, b) => new BinaryExpr(a, BinaryOp.Equal, b) { Span = a.Span }),
+            (Terms.Text("!="), static (context, a, b) => new BinaryExpr(a, BinaryOp.NotEqual, b) { Span = a.Span })
         );
 
         var bitAndExpr = equalityExpr.LeftAssociative(
-            (Not(Terms.Text("&&")).SkipAnd(Terms.Text("&")), static (context, a, b) => new BinaryExpr(a, BinaryOp.BitAnd, b))
+            (Not(Terms.Text("&&")).SkipAnd(Terms.Text("&")), static (context, a, b) => new BinaryExpr(a, BinaryOp.BitAnd, b) { Span = a.Span })
         );
 
         var bitXorExpr = bitAndExpr.LeftAssociative(
-            (Terms.Text("^"), static (context, a, b) => new BinaryExpr(a, BinaryOp.BitXor, b))
+            (Terms.Text("^"), static (context, a, b) => new BinaryExpr(a, BinaryOp.BitXor, b) { Span = a.Span })
         );
 
         var bitOrExpr = bitXorExpr.LeftAssociative(
-            (Not(Terms.Text("||")).SkipAnd(Terms.Text("|")), static (context, a, b) => new BinaryExpr(a, BinaryOp.BitOr, b))
+            (Not(Terms.Text("||")).SkipAnd(Terms.Text("|")), static (context, a, b) => new BinaryExpr(a, BinaryOp.BitOr, b) { Span = a.Span })
         );
 
         var logicAndExpr = bitOrExpr.LeftAssociative(
-            (Terms.Text("&&"), static (context, a, b) => new BinaryExpr(a, BinaryOp.LogicalAnd, b))
+            (Terms.Text("&&"), static (context, a, b) => new BinaryExpr(a, BinaryOp.LogicalAnd, b) { Span = a.Span })
         );
 
         var logicOrExpr = logicAndExpr.LeftAssociative(
-            (Terms.Text("||"), static (context, a, b) => new BinaryExpr(a, BinaryOp.LogicalOr, b))
+            (Terms.Text("||"), static (context, a, b) => new BinaryExpr(a, BinaryOp.LogicalOr, b) { Span = a.Span })
         );
 
-        expr.Parser = logicOrExpr;
+        var ternaryExpr = Deferred<Expr>();
+        ternaryExpr.Parser = logicOrExpr
+            .And(
+                Terms.Char('?')
+                    .SkipAnd(expr)
+                    .AndSkip(Terms.Char(':').ElseError("Expected ':' in ternary conditional expression"))
+                    .And(ternaryExpr)
+                    .ThenElse<(Expr? Then, Expr? Else)>(static (context, x) => (x.Item1, x.Item2), default)
+            )
+            .Then<Expr>(static (context, x) => x.Item2.Then is not null && x.Item2.Else is not null
+                ? new TernaryExpr(x.Item1, x.Item2.Then, x.Item2.Else) { Span = x.Item1.Span }
+                : x.Item1);
+
+        expr.Parser = ternaryExpr;
 
         // ====================================================================
         // Shared Helpers (NamedArgs, Fields, Params, Blocks)
         // ====================================================================
 
         // amount: 25
-        var namedArg = rawIdentifier
+        var namedArg = WithSpan(rawIdentifier
             .AndSkip(Terms.Char(':'))
             .And(expr)
-            .Then(static (context, x) => new NamedArg(x.Item1, x.Item2));
+            .Then(static (context, x) => new NamedArg(x.Item1, x.Item2)));
 
         var namedArgList = Separated(Terms.Char(','), namedArg);
 
@@ -297,19 +711,27 @@ public static class PspParser
             .SkipAnd(expr)
             .ThenElse<Expr?>(static (context, e) => e, null);
 
-        // pos: vec2 = { 0.0, 0.0 }
-        var fieldDecl = rawIdentifier
+        // pos: vec2 = { 0.0, 0.0 }  OR  frame = 0  OR  pos = vec2(240.0, 136.0)
+        var typedFieldDecl = rawIdentifier
             .AndSkip(Terms.Char(':'))
             .And(typeRef)
             .And(optionalInitializer)
             .AndSkip(ZeroOrOne(Terms.Char(',')))
             .Then(static (context, x) => new FieldDecl(x.Item1, x.Item2, x.Item3));
 
+        var inferredFieldDecl = rawIdentifier
+            .AndSkip(Terms.Char('='))
+            .And(expr)
+            .AndSkip(ZeroOrOne(Terms.Char(',')))
+            .Then(static (context, x) => new FieldDecl(x.Item1, null, x.Item2));
+
+        var fieldDecl = WithSpan(OneOf(typedFieldDecl, inferredFieldDecl));
+
         // dt: f32
-        var paramDecl = identifier
+        var paramDecl = WithSpan(identifier
             .AndSkip(Terms.Char(':'))
             .And(typeRef)
-            .Then(static (context, x) => new ParamDecl(x.Item1, x.Item2));
+            .Then(static (context, x) => new ParamDecl(x.Item1, x.Item2)));
 
         var paramList = Separated(Terms.Char(','), paramDecl, min: 0);
 
@@ -317,15 +739,12 @@ public static class PspParser
         // Statements & Blocks
         // ====================================================================
 
-        var stmt = Deferred<Stmt>();
-        var blockStmt = Deferred<BlockStmt>();
-
-        blockStmt.Parser = Between(
+        blockStmt.Parser = WithSpan(Between(
                 Terms.Char('{'),
                 ZeroOrMany(stmt),
                 Terms.Char('}').ElseError("Expected '}' at the end of block")
             )
-            .Then(static (context, stmts) => new BlockStmt(stmts));
+            .Then(static (context, stmts) => new BlockStmt(stmts)));
 
         // temp? var x (: Type)? (= Expr)?
         var localVarScope = OneOf(
@@ -344,6 +763,17 @@ public static class PspParser
                 Initializer: x.Item4
             ));
 
+        var localConstStmt = Keyword("const")
+            .SkipAnd(identifier.ElseError("Expected constant name after 'const'"))
+            .And(optionalTypeAnnotation)
+            .AndSkip(Terms.Char('=').ElseError("Expected '=' in constant declaration"))
+            .And(expr)
+            .Then<Stmt>(static (context, x) => new LocalConstStmt(
+                Name: x.Item1,
+                ExplicitType: x.Item2,
+                Initializer: x.Item3
+            ));
+
         // if cond { ... } else { ... }
         var ifStmt = Deferred<IfStmt>();
         ifStmt.Parser = Keyword("if")
@@ -357,26 +787,12 @@ public static class PspParser
             )
             .Then(static (context, x) => new IfStmt(x.Item1, x.Item2, x.Item3));
 
-        // match scrutinee { Pattern => stmt_or_block, _ => ... }
-        var wildcardPattern = Keyword("_")
-            .Then<MatchPattern>(static (context, _) => new WildcardPattern());
-
-        var enumVariantPattern = identifier
-            .AndSkip(Terms.Char('.'))
-            .And(identifier.ElseError("Expected enum variant name after '.'"))
-            .Then<MatchPattern>(static (context, x) => new EnumVariantPattern(x.Item1, x.Item2));
-
-        var signedIntPattern = Terms.Char('-').ThenElse(static (_, _) => true, false)
-            .And(intLiteral)
-            .Then<MatchPattern>(static (context, x) => new IntLiteralPattern(x.Item1 ? -x.Item2 : x.Item2));
-
-        var matchPattern = OneOf(wildcardPattern, enumVariantPattern, signedIntPattern);
-
-        var matchArm = matchPattern
+        // match scrutinee { Pattern | Pattern => stmt_or_block, _ => ... }
+        var matchArm = WithSpan(matchPatternList
             .AndSkip(Terms.Text("=>").ElseError("Expected '=>' after match pattern"))
             .And(OneOf(blockStmt.Then<Stmt>(static (context, b) => b), stmt))
             .AndSkip(ZeroOrOne(Terms.Char(',')))
-            .Then(static (context, x) => new MatchArm(x.Item1, x.Item2));
+            .Then(static (context, x) => new MatchArm(x.Item1, x.Item2)));
 
         var matchStmt = Keyword("match")
             .SkipAnd(expr)
@@ -387,15 +803,19 @@ public static class PspParser
             ))
             .Then<Stmt>(static (context, x) => new MatchStmt(x.Item1, x.Item2));
 
-        // for i in start..end { ... }
+        // for i in start..end { ... } or for i in start..=end { ... }
+        var rangeOp = Terms.Text("..=").Then(static (context, _) => true)
+            .Or(Terms.Text("..").Then(static (context, _) => false))
+            .ElseError("Expected '..' or '..=' in range 'for' loop");
+
         var forRangeStmt = Keyword("for")
             .SkipAnd(identifier)
             .AndSkip(Keyword("in"))
             .And(expr)
-            .AndSkip(Terms.Text("..").ElseError("Expected '..' in range 'for' loop"))
+            .And(rangeOp)
             .And(expr)
             .And(blockStmt)
-            .Then<Stmt>(static (context, x) => new ForRangeStmt(x.Item1, x.Item2, x.Item3, x.Item4));
+            .Then<Stmt>(static (context, x) => new ForRangeStmt(x.Item1, x.Item2, x.Item4, x.Item5, IsInclusive: x.Item3));
 
         // for cond { ... }
         var forCondStmt = Keyword("for")
@@ -411,9 +831,12 @@ public static class PspParser
             .And(blockStmt)
             .Then<Stmt>(static (context, x) => new ForEachStmt(x.Item1, x.Item2, x.Item3));
 
-        // break
+        // break / continue
         var breakStmt = Keyword("break")
             .Then<Stmt>(static (context, _) => new BreakStmt());
+
+        var continueStmt = Keyword("continue")
+            .Then<Stmt>(static (context, _) => new ContinueStmt());
 
         // return expr?
         var returnStmt = Keyword("return")
@@ -486,8 +909,27 @@ public static class PspParser
                 ? new AssignStmt(x.Item1, x.Item2.Op, x.Item2.Value)
                 : new ExprStmt(x.Item1));
 
-        stmt.Parser = OneOf(
+        var strictAssignStmt = postfixExpr
+            .And(assignOp)
+            .And(expr)
+            .Then<Stmt>(static (context, x) => new AssignStmt(x.Item1, x.Item2, x.Item3));
+
+        lambdaBodyStmt.Parser = WithSpan(OneOf(
+            ifStmt.Then<Stmt>(static (context, i) => i),
+            forRangeStmt,
+            forCondStmt,
+            forEachStmt,
+            returnStmt,
+            sendStmt,
+            spawnStandalone,
+            destroyStmt,
+            transitionStmt,
+            strictAssignStmt
+        ));
+
+        stmt.Parser = WithSpan(OneOf(
             spawnWithBinding,
+            localConstStmt,
             localVarStmt,
             ifStmt.Then<Stmt>(static (context, i) => i),
             matchStmt,
@@ -495,13 +937,14 @@ public static class PspParser
             forCondStmt,
             forEachStmt,
             breakStmt,
+            continueStmt,
             returnStmt,
             sendStmt,
             spawnStandalone,
             destroyStmt,
             transitionStmt,
             assignOrExprStmt
-        );
+        ));
 
         // ====================================================================
         // Top-Level Declarations & Members
@@ -515,13 +958,13 @@ public static class PspParser
             Keyword("exit").Then(static (context, _) => LifecycleKind.Exit)
         );
 
-        var lifecycleHook = lifecycleKind
+        var lifecycleHook = WithSpan(lifecycleKind
             .And(Between(Terms.Char('('), paramList, Terms.Char(')')))
             .And(blockStmt)
-            .Then(static (context, x) => new LifecycleHook(x.Item1, x.Item2, x.Item3));
+            .Then(static (context, x) => new LifecycleHook(x.Item1, x.Item2, x.Item3)));
 
         // Message handler: on Hit(msg) { ... }
-        var messageHandler = Keyword("on")
+        var messageHandler = WithSpan(Keyword("on")
             .SkipAnd(identifier.ElseError("Expected message type after 'on'"))
             .And(Between(
                 Terms.Char('('),
@@ -529,10 +972,10 @@ public static class PspParser
                 Terms.Char(')')
             ))
             .And(blockStmt)
-            .Then(static (context, x) => new MessageHandler(x.Item1, x.Item2, x.Item3));
+            .Then(static (context, x) => new MessageHandler(x.Item1, x.Item2, x.Item3)));
 
         // Function / Method: fn foo(a: int) -> bool { ... }
-        var funcDecl = Keyword("fn")
+        var funcDecl = WithSpan(Keyword("fn")
             .SkipAnd(identifier.ElseError("Expected function name after 'fn'"))
             .And(Between(Terms.Char('('), paramList, Terms.Char(')')))
             .And(Terms.Text("->").SkipAnd(typeRef).Else(new BuiltinTypeRef("void")))
@@ -542,7 +985,7 @@ public static class PspParser
                 Parameters: x.Item2,
                 ReturnType: x.Item3,
                 Body: x.Item4
-            ));
+            )));
 
         // Game config: game "StarDust PSP" { ram_budget: 16MB, fps: 60 }
         var sizeOrIntConfig = Terms.Integer(NumberOptions.None)
@@ -638,10 +1081,10 @@ public static class PspParser
             fieldDecl.Then<object>(static (context, f) => f)
         );
 
-        var poolCapacity = Between(Terms.Char('['), intLiteral, Terms.Char(']'))
-            .ThenElse<int?>(static (context, cap) => cap, null);
+        var poolCapacity = Between(Terms.Char('['), expr, Terms.Char(']').ElseError("Expected ']' closing actor pool capacity"))
+            .ThenElse<Expr?>(static (context, cap) => cap, null);
 
-        // Actor: actor Enemy[32] { ... }
+        // Actor: actor Enemy[32] { ... } or actor Enemy[MAX_ENEMIES] { ... }
         var actorDecl = Keyword("actor")
             .SkipAnd(identifier.ElseError("Expected actor name after 'actor'"))
             .And(poolCapacity)
@@ -653,13 +1096,15 @@ public static class PspParser
             .Then<TopDecl>(static (context, x) =>
             {
                 var members = x.Item3;
+                int? literalCap = x.Item2 is IntLiteralExpr il ? il.Value : null;
                 return new ActorDecl(
                     Name: x.Item1,
-                    PoolCapacity: x.Item2,
+                    PoolCapacity: literalCap,
                     Fields: members.OfType<FieldDecl>().ToList(),
                     Hooks: members.OfType<LifecycleHook>().ToList(),
                     Handlers: members.OfType<MessageHandler>().ToList(),
-                    Methods: members.OfType<FuncDecl>().ToList()
+                    Methods: members.OfType<FuncDecl>().ToList(),
+                    PoolCapacityExpr: x.Item2
                 );
             });
 
@@ -682,6 +1127,18 @@ public static class PspParser
                     Methods: members.OfType<FuncDecl>().ToList()
                 );
             });
+
+        // Top-level compile-time constant: const MAX_ENEMIES = 32
+        var constDecl = Keyword("const")
+            .SkipAnd(identifier.ElseError("Expected constant name after 'const'"))
+            .And(optionalTypeAnnotation)
+            .AndSkip(Terms.Char('=').ElseError("Expected '=' in constant declaration"))
+            .And(expr)
+            .Then<TopDecl>(static (context, x) => new ConstDecl(
+                Name: x.Item1,
+                ExplicitType: x.Item2,
+                Initializer: x.Item3
+            ));
 
         // Global / Level variable: level var score: int = 0
         var globalVarScope = OneOf(
@@ -709,10 +1166,11 @@ public static class PspParser
             .SkipAnd(OneOf(stringLiteral, identifier).ElseError("Expected module name or path string after 'import'"))
             .Then<TopDecl>(static (context, path) => new ImportDecl(path));
 
-        var topDecl = OneOf(
+        var topDecl = WithSpan(OneOf(
             importDecl,
             gameConfigDecl,
             assetDecl,
+            constDecl,
             messageDecl,
             structDecl,
             enumDecl,
@@ -720,7 +1178,7 @@ public static class PspParser
             stateDecl,
             globalVarDecl,
             funcDecl.Then<TopDecl>(static (context, fn) => fn)
-        );
+        ));
 
         return ZeroOrMany(topDecl)
             .AndSkip(SkipWhiteSpace(Eof()).ElseError("Unexpected trailing tokens at end of file"))

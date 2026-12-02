@@ -1,5 +1,10 @@
 namespace PspScript.Ast;
-public readonly record struct SourceSpan(int Line, int Column);
+public readonly record struct SourceSpan(
+    int Line,
+    int Column,
+    int Length = 1,
+    string? FilePath = null
+);
 
 public abstract record AstNode(SourceSpan Span = default);
 
@@ -51,11 +56,12 @@ public record EnumDecl(
 
 public record ActorDecl(
     string Name,
-    int? PoolCapacity, // null = singleton actor; non-null = static pool
+    int? PoolCapacity, // null = singleton actor or evaluated from PoolCapacityExpr
     IReadOnlyList<FieldDecl> Fields,
     IReadOnlyList<LifecycleHook> Hooks,
     IReadOnlyList<MessageHandler> Handlers,
-    IReadOnlyList<FuncDecl> Methods
+    IReadOnlyList<FuncDecl> Methods,
+    Expr? PoolCapacityExpr = null
 ): TopDecl;
 
 public record StateDecl(
@@ -64,6 +70,12 @@ public record StateDecl(
     IReadOnlyList<LifecycleHook> Hooks,
     IReadOnlyList<MessageHandler> Handlers,
     IReadOnlyList<FuncDecl> Methods
+): TopDecl;
+
+public record ConstDecl(
+    string Name,
+    TypeRef? ExplicitType,
+    Expr Initializer
 ): TopDecl;
 
 public record GlobalVarDecl(
@@ -100,7 +112,7 @@ public record ParamDecl(string Name, TypeRef Type): AstNode;
 
 public record FieldDecl(
     string Name,
-    TypeRef Type,
+    TypeRef? Type,
     Expr? DefaultValue
 
 ): AstNode;
@@ -141,9 +153,14 @@ public record NamedTypeRef(string Name) : TypeRef;
 public record ActorRefTypeRef(string ActorName) : TypeRef;
 
 /// <summary>
-/// Fixed-capacity static array: [32]Bullet
+/// Fixed-capacity static array: [32]Bullet or [MAX_TILES]u8
 /// </summary>
-public record FixedArrayTypeRef(int Length, TypeRef ElementType) : TypeRef;
+public record FixedArrayTypeRef(Expr LengthExpr, TypeRef ElementType) : TypeRef;
+
+/// <summary>
+/// First-class C99 function pointer type: fn(f32, f32) -> f32 or fn()
+/// </summary>
+public record FunctionTypeRef(IReadOnlyList<TypeRef> ParameterTypes, TypeRef ReturnType) : TypeRef;
 
 // ============================================================================
 // Statements (Imperative & Actor Event Flow)
@@ -158,6 +175,12 @@ public record LocalVarStmt(
     string Name,
     TypeRef? ExplicitType,
     Expr? Initializer
+): Stmt;
+
+public record LocalConstStmt(
+    string Name,
+    TypeRef? ExplicitType,
+    Expr Initializer
 ): Stmt;
 
 public record AssignStmt(
@@ -192,13 +215,24 @@ public record MatchStmt(
 ) : Stmt;
 
 public record MatchArm(
-    MatchPattern Pattern,
+    IReadOnlyList<MatchPattern> Patterns,
     Stmt Body
 ) : AstNode;
+
+public record MatchExprArm(
+    IReadOnlyList<MatchPattern> Patterns,
+    Expr Value
+) : AstNode;
+
+public record MatchExpr(
+    Expr Scrutinee,
+    IReadOnlyList<MatchExprArm> Arms
+) : Expr;
 
 public abstract record MatchPattern : AstNode;
 public record EnumVariantPattern(string EnumName, string VariantName) : MatchPattern;
 public record IntLiteralPattern(int Value) : MatchPattern;
+public record ConstPattern(string Name) : MatchPattern;
 public record WildcardPattern() : MatchPattern;
 
 /// <summary>
@@ -210,13 +244,14 @@ public record ForStmt(
 ) : Stmt;
 
 /// <summary>
-/// Exclusive integer range loop: for i in start..end { ... }
+/// Integer range loop: for i in start..end { ... } (exclusive) or start..=end (inclusive)
 /// </summary>
 public record ForRangeStmt(
     string IteratorName,
     Expr Start,
     Expr End,
-    BlockStmt Body
+    BlockStmt Body,
+    bool IsInclusive = false
 ) : Stmt;
 
 /// <summary>
@@ -229,6 +264,8 @@ public record ForEachStmt(
 ) : Stmt;
 
 public record BreakStmt() : Stmt;
+
+public record ContinueStmt() : Stmt;
 
 public record ReturnStmt(Expr? Value) : Stmt;
 
@@ -292,6 +329,8 @@ public enum UnaryOp
 
 public record BinaryExpr(Expr Left, BinaryOp Op, Expr Right): Expr;
 
+public record TernaryExpr(Expr Condition, Expr WhenTrue, Expr WhenFalse): Expr;
+
 public enum BinaryOp
 {
     Add, Sub, Mul, Div, Mod,
@@ -315,4 +354,15 @@ public record IndexAccessExpr(
     Expr Target,
     Expr Index
 ): Expr;
+
+public record LambdaParam(string Name, TypeRef? ExplicitType) : AstNode;
+
+/// <summary>
+/// Zero-heap non-capturing arrow lambda: () => goto Match, (x: f32) => x * 2.0, (a, b) => { ... }
+/// </summary>
+public record LambdaExpr(
+    IReadOnlyList<LambdaParam> Parameters,
+    Expr? BodyExpr,
+    Stmt? BodyStmt
+) : Expr;
 

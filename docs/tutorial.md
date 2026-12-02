@@ -306,6 +306,34 @@ enum Season {
 global var current_season: Season = Season.Spring
 ```
 
+### Compile-Time Constants (`const`)
+
+Declare immutable, zero-RAM constants at **top-level** or **local** scope with `const NAME[: type] = expr`. Constant expressions are evaluated at compile time and can be used in expressions, fixed array sizes (`[N]T`), actor pool capacities (`actor Enemy[N]`), and `match` patterns:
+
+```pspscript
+const MAX_ENEMIES = 16
+const MAP_W = 20
+const MAP_H = 12
+const GRAVITY: f32 = 420.0
+const HUD_GOLD = #FFF275
+
+actor Enemy[MAX_ENEMIES] {
+    pos: vec2 = { 0.0, 0.0 }
+}
+
+state Play {
+    tiles: [MAP_W * MAP_H]u8
+
+    update(dt: f32) {
+        const HALF_G = GRAVITY * 0.5
+        match button_code {
+            BTN_UP => ...,
+            _ => {}
+        }
+    }
+}
+```
+
 ### Compile-Time Assets (`asset`)
 
 Assets declare PNG textures or spritesheets that are decoded at **compile time** by `AssetBaker.cs` and embedded directly into static C99 pixel arrays—requiring zero runtime file I/O or heap allocation on PSP:
@@ -511,11 +539,13 @@ fn wait_until_edge(x: f32) -> f32 {
 ```
 
 - `if condition { ... } else if other { ... } else { ... }`
-- `match value { Pattern => stmt_or_block, _ => ... }` — exhaustive pattern matching over `enum` or integer types (lowers to C99 `switch`). Every variant of an `enum` must be handled unless a `_` wildcard arm is present; integer `match` statements always require `_`.
+- `condition ? expr_if_true : expr_if_false` — right-associative ternary conditional expression (also supported in compile-time `const` expressions)
+- `match value { P1 | P2 => stmt_or_block, _ => ... }` — exhaustive pattern matching over `enum` or integer types (lowers to C99 `switch`), supporting `|` multi-patterns, `const` patterns, and **expression form** (`var speed = match diff { 0 => 120.0, 1 | 2 => 180.0, _ => 240.0 }`).
+- **Field type inference & typed game constructors:** Fields in `actor`, `state`, `struct`, and `message` can omit `: Type` when given an initializer (`frame = 0`, `walking = false`, `anim_timer = 180ms`, `pos = vec2(240.0, 136.0)`). Typed constructors `vec2(x, y)`, `vec3(x, y, z)`, and `rect(x, y, w, h)` work in both runtime expressions and `const` declarations alongside `{ ... }` literals.
 - `for condition { ... }` — Go-style conditional loop (`condition` must be `bool`)
-- `for i in start..end { ... }` — exclusive integer range loop (`i` is an immutable, block-scoped `int`)
+- `for i in start..end { ... }` / `for i in start..=end { ... }` — exclusive (`..`) and inclusive (`..=`) integer range loops (`i` is an immutable, block-scoped `int`)
 - `each item in PoolName { ... }` — safe active-slot iteration over actor pools
-- `break` — exits the innermost `for` or `each` loop immediately
+- `break` / `continue` — exits or skips to the next iteration of the innermost `for` or `each` loop immediately
 - `return` or `return expr` (non-void functions must return a value on all code paths)
 - **Bitwise operators (integers only):** `&`, `|`, `^`, `<<`, `>>`, unary `~`, and compound assignments `&=`, `|=`, `^=`, `<<=`, `>>=` (follows standard C99 precedence; useful for combining PSP button bitmasks like `BTN_CROSS | BTN_START` or flag fields).
 - Functions without `-> Type` default to `void`.
@@ -532,6 +562,49 @@ fn season_speed(s: Season) -> f32 {
     }
 }
 ```
+
+### First-Class Function Types & Zero-Heap Lambdas
+
+PSPScript supports **function types** (`fn(T1, T2) -> R` or `fn()` shorthand for `fn() -> void`) and **non-capturing arrow lambdas** that compile directly to static 4-byte C99 function pointers with zero heap allocation:
+
+```pspscript
+actor Button[4] {
+    on_click: fn() -> void = null
+
+    on ButtonPress(msg) {
+        // Calling a void function pointer is null-safe on PSP hardware
+        on_click()
+    }
+}
+
+fn apply_curve(t: f32, ease: fn(f32) -> f32) -> f32 {
+    return ease(t)
+}
+
+fn linear(x: f32) -> f32 {
+    return x
+}
+
+state MainMenu {
+    init() {
+        // Single-statement and block lambdas
+        spawn Button { on_click: () => goto Match }
+        spawn Button {
+            on_click: () => {
+                player_wins = 0
+                save_game()
+            }
+        }
+
+        // Contextual parameter type inference & named functions as values
+        var eased = apply_curve(0.5, (t) => t * t)
+        var same  = apply_curve(0.5, linear)
+    }
+}
+```
+
+- **Zero-heap non-capturing**: Lambdas cannot capture enclosing local variables or `self` (attempting to do so produces a clear compile-time error). They can freely access their own parameters, `const` values, `global`/`level` variables, `asset` handles, singleton actors, and `goto` transitions.
+- **Null-safe `void` callbacks**: Function-typed fields and variables accept `null` and support `== null` / `!= null`. Calling a `void`-returning function pointer automatically guards against `NULL` in C99 so an unset callback never crashes PSP hardware.
 
 ---
 
@@ -587,7 +660,7 @@ Provides all PSP button bitmask constants (`BTN_CROSS`, `BTN_CIRCLE`, `BTN_SQUAR
 
 | Symbol | Type / Signature | Description |
 | :--- | :--- | :--- |
-| `BTN_*` | `global var ...: int` | PSP controller button bitmasks matching `Runtime/psps_input.h` |
+| `BTN_*` | `const ...: int` | Compile-time PSP controller button bitmasks matching `Runtime/psps_input.h` (zero RAM, usable in `match`) |
 | `dpad_vector` | `() -> vec2` | Returns unnormalized directional vector (`-1.0..1.0` per axis) from held D-Pad buttons |
 
 ```pspscript
