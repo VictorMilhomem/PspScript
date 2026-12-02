@@ -21,7 +21,7 @@ cd vscode-pspscript && npm install && cd ..
 
 # 3. Symlink the extension into VS Code's extensions folder
 mkdir -p ~/.vscode/extensions
-ln -sfn "$(pwd)/vscode-pspscript" ~/.vscode/extensions/pspscript-0.2.0
+ln -sfn "$(pwd)/vscode-pspscript" ~/.vscode/extensions/pspscript-0.3.0
 ```
 
 Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) and open any `.psps` file.
@@ -42,5 +42,5 @@ By default, the extension auto-detects `bin/Release/net10.0/PspScript.dll` or `b
 cd vscode-pspscript
 npm install
 npx @vscode/vsce package
-code --install-extension pspscript-0.2.0.vsix
+code --install-extension pspscript-0.3.0.vsix
 ```

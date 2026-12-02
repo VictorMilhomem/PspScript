@@ -1,4 +1,4 @@
-# PSPScript (v0.2)
+# PSPScript (v0.3)
 
 A C# (.NET 10) transpiler for **PSPScript (`.psps`)**, a domain-specific game scripting language engineered for **Sony PlayStation Portable (PSP)** homebrew development. It compiles high-level, game-oriented scripts down to clean, static, zero-heap-allocation **C99** targeting **PSPSDK (`psp-gcc` + `psp-prxgen`)** and a modular STB-style **SDL2** runtime (`EBOOT.PBP` for PSP/PPSSPP, plus native Linux desktop previews).
 
@@ -128,7 +128,7 @@ dotnet build
 cd vscode-pspscript && npm install && cd ..
 
 # 3. Symlink the extension into VS Code
-mkdir -p ~/.vscode/extensions && ln -sfn "$(pwd)/vscode-pspscript" ~/.vscode/extensions/pspscript-0.2.0
+mkdir -p ~/.vscode/extensions && ln -sfn "$(pwd)/vscode-pspscript" ~/.vscode/extensions/pspscript-0.3.0
 ```
 
 Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highlighting and the Language Server on `.psps` files.
@@ -188,7 +188,7 @@ Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highl
 * [x] VS Code Syntax Highlighting Extension & Snippets
 * [x] Language Tutorial & Modular Examples (`examples/pong`, `examples/sprite`, `examples/anim`)
 
-### v0.2 (Current Release)
+### v0.2
 * [x] Bare `StdLib` Module Resolution (`import input`, `import collision`) & Project-Local Override Support
 * [x] Unified `for` Loops (`for cond { ... }` & `for i in start..end { ... }`, removing `while`) & `break` Statement
 * [x] Full Bitwise Operator Suite (`&`, `|`, `^`, `~`, `<<`, `>>` and compound assignments)
@@ -202,7 +202,7 @@ Reload VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`) to activate highl
 * [x] Self-Contained Single-File Global Installer (`install.sh` bundling the `.NET 10` runtime)
 * [x] Automated Unit Test Suite (`tests/PspScript.Tests`)
 
-### v0.3 (In Progress)
+### v0.3 (Current Release)
 * [x] Compile-Time Constants (`const NAME[: type] = expr`, usable in expressions, array/pool sizes, and `match` patterns)
 * [x] Ternary Conditional Expression (`cond ? a : b`)
 * [x] Loop Ergonomics (`continue` statement & inclusive ranges `0..=10`)
