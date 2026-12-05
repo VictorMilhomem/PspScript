@@ -112,7 +112,14 @@ void psps_draw_rect_outline(rect_t bounds, psps_color_t color_abgr);
 /* Lightweight Embedded 8x8 ASCII Bitmap Font Rendering */
 void psps_draw_text(const char* text, vec2_t pos, psps_color_t color_abgr);
 void psps_draw_text_scaled(const char* text, vec2_t pos, int scale, psps_color_t color_abgr);
+void psps_draw_text_bytes(const uint8_t* buf, int32_t offset, vec2_t pos, psps_color_t color_abgr, int scale);
 void psps_draw_number(int32_t value, vec2_t pos, psps_color_t color_abgr, int scale);
+
+/* Static-Slot Streaming Dynamic Textures (Zero Heap Allocation) */
+#define PSPS_DYN_TEXTURE_MAX_SLOTS 8
+bool psps_dyn_texture_init(int32_t slot, int32_t width, int32_t height);
+void psps_dyn_texture_upload(int32_t slot, const uint32_t* pixels, int32_t width);
+void psps_dyn_texture_draw(int32_t slot, rect_t src_rect, rect_t dst_rect);
 
 #endif /* PSPS_VIDEO_H */
 
@@ -1043,6 +1050,58 @@ void psps_draw_number(int32_t value, vec2_t pos, psps_color_t color_abgr, int sc
     char buf[16];
     snprintf(buf, sizeof(buf), "%d", (int)value);
     psps_draw_text_scaled(buf, pos, scale, color_abgr);
+}
+
+void psps_draw_text_bytes(const uint8_t* buf, int32_t offset, vec2_t pos, psps_color_t color_abgr, int scale) {
+    if (buf == NULL || offset < 0) {
+        return;
+    }
+    psps_draw_text_scaled((const char*)(buf + offset), pos, scale, color_abgr);
+}
+
+static SDL_Texture* g_psps_dyn_textures[PSPS_DYN_TEXTURE_MAX_SLOTS];
+
+bool psps_dyn_texture_init(int32_t slot, int32_t width, int32_t height) {
+    if (g_psps_video.renderer == NULL || slot < 0 || slot >= PSPS_DYN_TEXTURE_MAX_SLOTS ||
+        width <= 0 || height <= 0) {
+        return false;
+    }
+    if (g_psps_dyn_textures[slot] != NULL) {
+        SDL_DestroyTexture(g_psps_dyn_textures[slot]);
+        g_psps_dyn_textures[slot] = NULL;
+    }
+    SDL_Texture* tex = SDL_CreateTexture(
+        g_psps_video.renderer,
+        SDL_PIXELFORMAT_ABGR8888,
+        SDL_TEXTUREACCESS_STREAMING,
+        (int)width,
+        (int)height
+    );
+    if (tex == NULL) {
+        return false;
+    }
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    g_psps_dyn_textures[slot] = tex;
+    return true;
+}
+
+void psps_dyn_texture_upload(int32_t slot, const uint32_t* pixels, int32_t width) {
+    if (slot < 0 || slot >= PSPS_DYN_TEXTURE_MAX_SLOTS || g_psps_dyn_textures[slot] == NULL ||
+        pixels == NULL || width <= 0) {
+        return;
+    }
+    SDL_UpdateTexture(g_psps_dyn_textures[slot], NULL, pixels, (int)width * (int)sizeof(uint32_t));
+}
+
+void psps_dyn_texture_draw(int32_t slot, rect_t src_rect, rect_t dst_rect) {
+    if (g_psps_video.renderer == NULL || slot < 0 || slot >= PSPS_DYN_TEXTURE_MAX_SLOTS ||
+        g_psps_dyn_textures[slot] == NULL) {
+        return;
+    }
+    vec2_t screen = psps_video_apply_camera(vec2_make(dst_rect.x, dst_rect.y));
+    SDL_Rect s = { (int)src_rect.x, (int)src_rect.y, (int)src_rect.w, (int)src_rect.h };
+    SDL_Rect d = { (int)screen.x, (int)screen.y, (int)dst_rect.w, (int)dst_rect.h };
+    SDL_RenderCopy(g_psps_video.renderer, g_psps_dyn_textures[slot], &s, &d);
 }
 
 #endif /* PSPS_VIDEO_IMPL_INCLUDED */

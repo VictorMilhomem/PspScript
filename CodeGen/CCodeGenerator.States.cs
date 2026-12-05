@@ -267,8 +267,7 @@ public sealed partial class CCodeGenerator
         string gameTitle = _symbols.GameConfig?.Title ?? "PSPScript Homebrew";
 
         _writer.OpenBlock("int main(int argc, char* argv[])");
-        _writer.WriteLine("(void)argc;");
-        _writer.WriteLine("(void)argv;");
+        _writer.WriteLine("psps_io_init(argc, argv);");
         _writer.WriteLine();
 
         _writer.WriteLine("/* Initialize Static Memory Arenas */");
@@ -408,6 +407,7 @@ public sealed partial class CCodeGenerator
                 _writer.WriteLine($"psps_destroy_texture(&{cVarName});");
             }
         }
+        _writer.WriteLine("psps_io_shutdown();");
         _writer.WriteLine("psps_audio_shutdown();");
         _writer.WriteLine("psps_input_shutdown();");
         _writer.WriteLine("psps_video_shutdown();");

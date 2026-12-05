@@ -22,15 +22,19 @@ typedef struct psps_sound {
     uint32_t       frame_count; /* Number of PCM frames (samples / channels)     */
     uint8_t        channels;    /* 1 = mono, 2 = stereo                          */
     uint8_t        half_rate;   /* 0 = 44100 Hz, 1 = 22050 Hz (2x stepped)       */
+    const int8_t*  samples_s8;  /* Optional 8-bit signed mono PCM buffer         */
+    uint8_t        rate_div;    /* Optional rate divisor (1, 2, 4 = 11025 Hz)    */
 } psps_sound_t;
 
 bool psps_audio_init(void);
 void psps_audio_shutdown(void);
 
 void psps_audio_play_sound(const psps_sound_t* sfx, float volume);
+void psps_audio_play_pcm_s8(const int8_t* samples, uint32_t frame_count, uint8_t rate_div, float volume);
 void psps_audio_stop_all_sounds(void);
 
 void psps_audio_play_music(const psps_sound_t* bgm, float volume);
+void psps_audio_play_pcm_music_s8(const int8_t* samples, uint32_t frame_count, uint8_t rate_div, float volume);
 void psps_audio_stop_music(void);
 void psps_audio_pause_music(void);
 void psps_audio_resume_music(void);
@@ -68,6 +72,8 @@ static struct {
     uint32_t           age_counter;
     psps_audio_voice_t voices[PSPS_AUDIO_MAX_VOICES];
     psps_audio_voice_t bgm;
+    psps_sound_t       dyn_sfx;
+    psps_sound_t       dyn_bgm;
 } g_psps_audio;
 
 static inline uint16_t psps_audio_float_to_gain(float volume) {
@@ -90,12 +96,13 @@ static void psps_audio_mix_voice(
 {
     (void)frame_idx;
     if (!v->active || v->paused || v->sound == NULL ||
-        v->sound->samples == NULL || v->sound->frame_count == 0u) {
+        (v->sound->samples == NULL && v->sound->samples_s8 == NULL) || v->sound->frame_count == 0u) {
         return;
     }
 
     const psps_sound_t* snd = v->sound;
-    uint32_t src_frame = (snd->half_rate != 0u) ? (v->cursor >> 1) : v->cursor;
+    uint32_t rdiv = (snd->rate_div > 0u) ? (uint32_t)snd->rate_div : ((snd->half_rate != 0u) ? 2u : 1u);
+    uint32_t src_frame = v->cursor / rdiv;
 
     if (src_frame >= snd->frame_count) {
         if (v->looping) {
@@ -109,7 +116,10 @@ static void psps_audio_mix_voice(
 
     int32_t sample_l;
     int32_t sample_r;
-    if (snd->channels == 2u) {
+    if (snd->samples_s8 != NULL) {
+        sample_l = ((int32_t)snd->samples_s8[src_frame]) << 8;
+        sample_r = sample_l;
+    } else if (snd->channels == 2u) {
         size_t base = (size_t)src_frame * 2u;
         sample_l = (int32_t)snd->samples[base];
         sample_r = (int32_t)snd->samples[base + 1u];
@@ -122,7 +132,7 @@ static void psps_audio_mix_voice(
     *accum_r += (sample_r * (int32_t)v->gain) >> 8;
 
     v->cursor += 1u;
-    uint32_t next_frame = (snd->half_rate != 0u) ? (v->cursor >> 1) : v->cursor;
+    uint32_t next_frame = v->cursor / rdiv;
     if (next_frame >= snd->frame_count) {
         if (v->looping) {
             v->cursor = 0u;
@@ -231,7 +241,7 @@ void psps_audio_shutdown(void) {
 }
 
 void psps_audio_play_sound(const psps_sound_t* sfx, float volume) {
-    if (!g_psps_audio.initialized || sfx == NULL || sfx->samples == NULL || sfx->frame_count == 0u) {
+    if (!g_psps_audio.initialized || sfx == NULL || (sfx->samples == NULL && sfx->samples_s8 == NULL) || sfx->frame_count == 0u) {
         return;
     }
 
@@ -263,6 +273,63 @@ void psps_audio_play_sound(const psps_sound_t* sfx, float volume) {
     v->looping = false;
     v->paused  = false;
 
+    psps_audio_unlock();
+}
+
+void psps_audio_play_pcm_s8(const int8_t* samples, uint32_t frame_count, uint8_t rate_div, float volume) {
+    if (!g_psps_audio.initialized || samples == NULL || frame_count == 0u) {
+        return;
+    }
+    psps_audio_lock();
+    g_psps_audio.dyn_sfx.samples     = NULL;
+    g_psps_audio.dyn_sfx.samples_s8  = samples;
+    g_psps_audio.dyn_sfx.frame_count = frame_count;
+    g_psps_audio.dyn_sfx.channels    = 1u;
+    g_psps_audio.dyn_sfx.half_rate   = 0u;
+    g_psps_audio.dyn_sfx.rate_div    = (rate_div > 0u) ? rate_div : 1u;
+
+    uint32_t chosen = 0u;
+    uint32_t oldest_age = 0xFFFFFFFFu;
+    for (uint32_t i = 0u; i < PSPS_AUDIO_MAX_VOICES; ++i) {
+        if (!g_psps_audio.voices[i].active || g_psps_audio.voices[i].sound == &g_psps_audio.dyn_sfx) {
+            chosen = i;
+            break;
+        }
+        if (g_psps_audio.voices[i].age < oldest_age) {
+            oldest_age = g_psps_audio.voices[i].age;
+            chosen = i;
+        }
+    }
+    psps_audio_voice_t* v = &g_psps_audio.voices[chosen];
+    v->sound   = &g_psps_audio.dyn_sfx;
+    v->cursor  = 0u;
+    v->age     = ++g_psps_audio.age_counter;
+    v->gain    = psps_audio_float_to_gain(volume);
+    v->active  = true;
+    v->looping = false;
+    v->paused  = false;
+    psps_audio_unlock();
+}
+
+void psps_audio_play_pcm_music_s8(const int8_t* samples, uint32_t frame_count, uint8_t rate_div, float volume) {
+    if (!g_psps_audio.initialized || samples == NULL || frame_count == 0u) {
+        return;
+    }
+    psps_audio_lock();
+    g_psps_audio.dyn_bgm.samples     = NULL;
+    g_psps_audio.dyn_bgm.samples_s8  = samples;
+    g_psps_audio.dyn_bgm.frame_count = frame_count;
+    g_psps_audio.dyn_bgm.channels    = 1u;
+    g_psps_audio.dyn_bgm.half_rate   = 0u;
+    g_psps_audio.dyn_bgm.rate_div    = (rate_div > 0u) ? rate_div : 1u;
+
+    g_psps_audio.bgm.sound   = &g_psps_audio.dyn_bgm;
+    g_psps_audio.bgm.cursor  = 0u;
+    g_psps_audio.bgm.age     = ++g_psps_audio.age_counter;
+    g_psps_audio.bgm.gain    = psps_audio_float_to_gain(volume);
+    g_psps_audio.bgm.active  = true;
+    g_psps_audio.bgm.looping = true;
+    g_psps_audio.bgm.paused  = false;
     psps_audio_unlock();
 }
 

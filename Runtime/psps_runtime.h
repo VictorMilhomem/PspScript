@@ -28,6 +28,9 @@
     #ifndef PSPS_AUDIO_IMPLEMENTATION
         #define PSPS_AUDIO_IMPLEMENTATION
     #endif
+    #ifndef PSPS_IO_IMPLEMENTATION
+        #define PSPS_IO_IMPLEMENTATION
+    #endif
 #endif
 
 #include "psps_utils.h"
@@ -37,5 +40,6 @@
 #include "psps_input.h"
 #include "psps_save.h"
 #include "psps_audio.h"
+#include "psps_io.h"
 
 #endif /* PSPS_RUNTIME_H */

@@ -481,6 +481,27 @@ public sealed partial class CCodeGenerator
             "draw_number" when emitted.Count >= 4 =>
                 $"psps_draw_number((int32_t)({emitted[0]}), {emitted[1]}, {emitted[2]}, (int)({emitted[3]}))",
 
+            "draw_text_bytes" when emitted.Count == 4 =>
+                $"psps_draw_text_bytes((const uint8_t*)({emitted[0]}), (int32_t)({emitted[1]}), {emitted[2]}, {emitted[3]}, 1)",
+            "draw_text_bytes" when emitted.Count >= 5 =>
+                $"psps_draw_text_bytes((const uint8_t*)({emitted[0]}), (int32_t)({emitted[1]}), {emitted[2]}, {emitted[3]}, (int)({emitted[4]}))",
+
+            "file_open" when emitted.Count >= 2 =>
+                $"psps_file_open((int32_t)({emitted[0]}), {emitted[1]})",
+            "file_read" when emitted.Count >= 4 =>
+                $"psps_file_read((int32_t)({emitted[0]}), (int32_t)({emitted[1]}), (uint8_t*)({emitted[2]}), (int32_t)({emitted[3]}))",
+            "file_write" when emitted.Count >= 3 =>
+                $"psps_file_write({emitted[0]}, (const uint8_t*)({emitted[1]}), (int32_t)({emitted[2]}))",
+            "file_read_all" when emitted.Count >= 3 =>
+                $"psps_file_read_all({emitted[0]}, (uint8_t*)({emitted[1]}), (int32_t)({emitted[2]}))",
+
+            "dyn_texture_init" when emitted.Count >= 3 =>
+                $"psps_dyn_texture_init((int32_t)({emitted[0]}), (int32_t)({emitted[1]}), (int32_t)({emitted[2]}))",
+            "dyn_texture_upload" when emitted.Count >= 3 =>
+                $"psps_dyn_texture_upload((int32_t)({emitted[0]}), (const uint32_t*)({emitted[1]}), (int32_t)({emitted[2]}))",
+            "dyn_texture_draw" when emitted.Count >= 3 =>
+                $"psps_dyn_texture_draw((int32_t)({emitted[0]}), {emitted[1]}, {emitted[2]})",
+
             "clear_screen" when emitted.Count >= 1 =>
                 $"psps_clear_screen({emitted[0]})",
 
@@ -493,6 +514,16 @@ public sealed partial class CCodeGenerator
                 $"psps_audio_play_sound(&({emitted[0]}), 1.0f)",
             "play_sound" when emitted.Count >= 2 =>
                 $"psps_audio_play_sound(&({emitted[0]}), (float)({emitted[1]}))",
+            "play_music" when emitted.Count == 1 =>
+                $"psps_audio_play_music(&({emitted[0]}), 1.0f)",
+            "play_music" when emitted.Count >= 2 =>
+                $"psps_audio_play_music(&({emitted[0]}), (float)({emitted[1]}))",
+            "play_pcm_s8" when emitted.Count >= 4 =>
+                $"psps_audio_play_pcm_s8((const int8_t*)({emitted[0]}), (uint32_t)({emitted[1]}), (uint8_t)({emitted[2]}), (float)({emitted[3]}))",
+            "play_pcm_music_s8" when emitted.Count >= 4 =>
+                $"psps_audio_play_pcm_music_s8((const int8_t*)({emitted[0]}), (uint32_t)({emitted[1]}), (uint8_t)({emitted[2]}), (float)({emitted[3]}))",
+            "stop_music" =>
+                "psps_audio_stop_music()",
             "set_master_volume" when emitted.Count >= 1 =>
                 $"psps_audio_set_master_volume((float)({emitted[0]}))",
             "stop_all_sounds" =>

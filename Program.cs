@@ -202,7 +202,8 @@ var pbpEnv = new Dictionary<string, string>(StringComparer.Ordinal)
     ["PSP_MEMSIZE"]      = model.Symbols.ExtraRam ? "1" : "0",
     ["PSP_EBOOT_ICON"]   = stagedIcon,
     ["PSP_EBOOT_PIC1"]   = stagedPic1,
-    ["PSP_EBOOT_UNKPNG"] = stagedPic0
+    ["PSP_EBOOT_UNKPNG"] = stagedPic0,
+    ["PSP_EBOOT_PSAR"]   = File.Exists(Path.Combine(buildDir, "DATA.PSAR")) ? "build/DATA.PSAR" : "NULL"
 };
 
 int ebootExit = RunComposeBuild(pbpEnv);

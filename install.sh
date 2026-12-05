@@ -83,6 +83,52 @@ if [ "$INSTALL_VSCODE" = true ] && [ -d "$EXT_SRC_DIR" ]; then
 
     VSCODE_LINK_PATH="$VSCODE_EXT_DIR/pspscript-$EXT_VERSION"
     ln -sfn "$EXT_SRC_DIR" "$VSCODE_LINK_PATH"
+
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$VSCODE_EXT_DIR" "$EXT_VERSION" <<'PYEOF'
+import json, pathlib, sys
+ext_dir = pathlib.Path(sys.argv[1])
+ver = sys.argv[2]
+rel = f"pspscript-{ver}"
+link_path = str(ext_dir / rel)
+
+obs_path = ext_dir / ".obsolete"
+if obs_path.exists():
+    try:
+        obs = json.loads(obs_path.read_text())
+        changed = False
+        for k in list(obs.keys()):
+            if "pspscript" in k.lower():
+                del obs[k]
+                changed = True
+        if changed:
+            obs_path.write_text(json.dumps(obs))
+    except Exception:
+        pass
+
+reg_path = ext_dir / "extensions.json"
+if reg_path.exists():
+    try:
+        reg = json.loads(reg_path.read_text())
+        entry = {
+            "identifier": {"id": "pspscript.pspscript"},
+            "version": ver,
+            "location": {"$mid": 1, "path": link_path, "scheme": "file"},
+            "relativeLocation": rel,
+        }
+        updated = False
+        for i, item in enumerate(reg):
+            if item.get("identifier", {}).get("id") == "pspscript.pspscript":
+                reg[i] = entry
+                updated = True
+                break
+        if not updated:
+            reg.append(entry)
+        reg_path.write_text(json.dumps(reg))
+    except Exception:
+        pass
+PYEOF
+    fi
 fi
 
 echo ""

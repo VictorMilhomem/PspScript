@@ -425,6 +425,23 @@ public sealed class SymbolTable
         RegisterBuiltin("play_sound", ResolvedType.Void, isVariadic: true,
             new ParamSymbol("sound", new AssetType("sound")));
 
+        RegisterBuiltin("play_music", ResolvedType.Void, isVariadic: true,
+            new ParamSymbol("music", new AssetType("music")));
+
+        RegisterBuiltin("play_pcm_s8", ResolvedType.Void, isVariadic: false,
+            new ParamSymbol("buf", ResolvedType.Any),
+            new ParamSymbol("frame_count", ResolvedType.Int),
+            new ParamSymbol("rate_div", ResolvedType.Int),
+            new ParamSymbol("volume", ResolvedType.F32));
+
+        RegisterBuiltin("play_pcm_music_s8", ResolvedType.Void, isVariadic: false,
+            new ParamSymbol("buf", ResolvedType.Any),
+            new ParamSymbol("frame_count", ResolvedType.Int),
+            new ParamSymbol("rate_div", ResolvedType.Int),
+            new ParamSymbol("volume", ResolvedType.F32));
+
+        RegisterBuiltin("stop_music", ResolvedType.Void, isVariadic: false);
+
         RegisterBuiltin("set_master_volume", ResolvedType.Void, isVariadic: false,
             new ParamSymbol("volume", ResolvedType.F32));
 
@@ -486,6 +503,49 @@ public sealed class SymbolTable
 
         RegisterBuiltin("print", ResolvedType.Void, isVariadic: true,
             new ParamSymbol("value", ResolvedType.Any));
+
+        // Generic Binary File I/O (8 static FILE* slots, zero heap)
+        RegisterBuiltin("file_open", ResolvedType.Bool, isVariadic: false,
+            new ParamSymbol("slot", ResolvedType.Int),
+            new ParamSymbol("path", ResolvedType.String));
+
+        RegisterBuiltin("file_read", ResolvedType.Int, isVariadic: false,
+            new ParamSymbol("slot", ResolvedType.Int),
+            new ParamSymbol("offset", ResolvedType.Int),
+            new ParamSymbol("dst", ResolvedType.Any),
+            new ParamSymbol("length", ResolvedType.Int));
+
+        RegisterBuiltin("file_write", ResolvedType.Bool, isVariadic: false,
+            new ParamSymbol("path", ResolvedType.String),
+            new ParamSymbol("src", ResolvedType.Any),
+            new ParamSymbol("length", ResolvedType.Int));
+
+        RegisterBuiltin("file_read_all", ResolvedType.Int, isVariadic: false,
+            new ParamSymbol("path", ResolvedType.String),
+            new ParamSymbol("dst", ResolvedType.Any),
+            new ParamSymbol("max_len", ResolvedType.Int));
+
+        // Generic Streaming Dynamic Textures & Byte-Buffer Text Rendering (8 static slots, zero heap)
+        RegisterBuiltin("dyn_texture_init", ResolvedType.Bool, isVariadic: false,
+            new ParamSymbol("slot", ResolvedType.Int),
+            new ParamSymbol("width", ResolvedType.Int),
+            new ParamSymbol("height", ResolvedType.Int));
+
+        RegisterBuiltin("dyn_texture_upload", ResolvedType.Void, isVariadic: false,
+            new ParamSymbol("slot", ResolvedType.Int),
+            new ParamSymbol("pixels", ResolvedType.Any),
+            new ParamSymbol("width", ResolvedType.Int));
+
+        RegisterBuiltin("dyn_texture_draw", ResolvedType.Void, isVariadic: false,
+            new ParamSymbol("slot", ResolvedType.Int),
+            new ParamSymbol("src", ResolvedType.Rect),
+            new ParamSymbol("dst", ResolvedType.Rect));
+
+        RegisterBuiltin("draw_text_bytes", ResolvedType.Void, isVariadic: true,
+            new ParamSymbol("buf", ResolvedType.Any),
+            new ParamSymbol("offset", ResolvedType.Int),
+            new ParamSymbol("pos", ResolvedType.Vec2),
+            new ParamSymbol("color", ResolvedType.Color));
     }
 
     private void RegisterBuiltin(string name, ResolvedType returnType, bool isVariadic, params ParamSymbol[] parameters)
