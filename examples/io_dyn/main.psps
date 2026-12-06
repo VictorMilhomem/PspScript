@@ -1,0 +1,116 @@
+// ============================================================================
+// PSPScript v0.4 Showcase: Binary File I/O, Streaming Dynamic Textures & PCM
+// ============================================================================
+
+import input
+
+game "PSP v0.4 IO & DynTex Demo" {
+    ram_budget: 16MB,
+    fps: 60,
+    entry: Sandbox
+}
+
+// 64x64 ABGR8888 streaming pixel buffer (zero heap)
+global var dyn_pixels: [4096]u32
+
+// Static byte buffer for binary file_write / file_read_all + draw_text_bytes
+global var io_buf: [64]u8
+global var io_bytes_read: int = 0
+
+// Raw signed 8-bit PCM square-wave beep buffer (played via play_pcm_s8)
+global var beep_pcm: [2048]u8
+
+fn fill_demo_message() {
+    // ASCII "IO OK: v0.4" + NUL terminator
+    io_buf[0]  = 73  // 'I'
+    io_buf[1]  = 79  // 'O'
+    io_buf[2]  = 32  // ' '
+    io_buf[3]  = 79  // 'O'
+    io_buf[4]  = 75  // 'K'
+    io_buf[5]  = 58  // ':'
+    io_buf[6]  = 32  // ' '
+    io_buf[7]  = 118 // 'v'
+    io_buf[8]  = 48  // '0'
+    io_buf[9]  = 46  // '.'
+    io_buf[10] = 52  // '4'
+    io_buf[11] = 0
+}
+
+fn synth_beep_pcm() {
+    for i in 0..2048 {
+        var phase: int = (i / 16) % 2
+        if phase == 0 {
+            beep_pcm[i] = 48
+        } else {
+            beep_pcm[i] = 208
+        }
+    }
+}
+
+fn update_procedural_texture(tick: int) {
+    for y in 0..64 {
+        for x in 0..64 {
+            var cx: int = (x + tick) / 8
+            var cy: int = (y + tick) / 8
+            var checker: int = (cx + cy) % 2
+            var idx: int = y * 64 + x
+            if checker == 0 {
+                dyn_pixels[idx] = #00E5FF
+            } else {
+                dyn_pixels[idx] = #142442
+            }
+        }
+    }
+}
+
+state Sandbox {
+    anim_tick: int = 0
+    step_timer: timer = 50ms
+
+    init() {
+        dyn_texture_init(0, 64, 64)
+        synth_beep_pcm()
+        fill_demo_message()
+
+        // Round-trip write & read using static-slot Binary File I/O
+        file_write("savedata/v04_demo.bin", io_buf, 12)
+        for i in 0..12 {
+            io_buf[i] = 0
+        }
+        io_bytes_read = file_read_all("savedata/v04_demo.bin", io_buf, 64)
+
+        update_procedural_texture(0)
+        dyn_texture_upload(0, dyn_pixels, 64)
+    }
+
+    update(dt: f32) {
+        if step_timer.elapsed() {
+            anim_tick += 1
+            update_procedural_texture(anim_tick)
+            dyn_texture_upload(0, dyn_pixels, 64)
+            step_timer = 50ms
+        }
+
+        if button_pressed(BTN_CROSS) {
+            play_pcm_s8(beep_pcm, 2048, 2, 0.7)
+        }
+    }
+
+    draw() {
+        clear_screen(#070A14)
+
+        set_camera_enabled(false)
+        draw_text("PSPSCRIPT V0.4 IO + DYN_TEXTURE DEMO", { 96.0, 14.0 }, #00E5FF, 1)
+
+        // Render 64x64 streaming dynamic texture scaled to 128x128
+        dyn_texture_draw(0, { 0.0, 0.0, 64.0, 64.0 }, { 176.0, 56.0, 128.0, 128.0 })
+
+        // Render text read back from binary file via draw_text_bytes
+        draw_text("FILE READ:", { 120.0, 204.0 }, #8899AA, 1)
+        draw_text_bytes(io_buf, 0, { 208.0, 204.0 }, #FFF275, 1)
+        draw_text("BYTES:", { 312.0, 204.0 }, #8899AA, 1)
+        draw_number(io_bytes_read, { 368.0, 204.0 }, #00E5FF, 1)
+
+        draw_text("PRESS X TO PLAY 8-BIT PCM BEEP", { 120.0, 236.0 }, #FFFFFF, 1)
+    }
+}

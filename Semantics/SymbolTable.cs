@@ -546,6 +546,11 @@ public sealed class SymbolTable
             new ParamSymbol("offset", ResolvedType.Int),
             new ParamSymbol("pos", ResolvedType.Vec2),
             new ParamSymbol("color", ResolvedType.Color));
+
+        RegisterBuiltin("set_bitmap_font", ResolvedType.Void, isVariadic: false,
+            new ParamSymbol("fg_rows", ResolvedType.Any),
+            new ParamSymbol("sh_rows", ResolvedType.Any),
+            new ParamSymbol("widths", ResolvedType.Any));
     }
 
     private void RegisterBuiltin(string name, ResolvedType returnType, bool isVariadic, params ParamSymbol[] parameters)

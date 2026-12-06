@@ -109,11 +109,12 @@ void    psps_baked_tilemap_reset(psps_baked_tilemap_t* map);
 void psps_draw_rect(rect_t bounds, psps_color_t color_abgr);
 void psps_draw_rect_outline(rect_t bounds, psps_color_t color_abgr);
 
-/* Lightweight Embedded 8x8 ASCII Bitmap Font Rendering */
+/* Lightweight Embedded 8x8 ASCII Bitmap Font Rendering + Optional 8x16 Proportional Font */
 void psps_draw_text(const char* text, vec2_t pos, psps_color_t color_abgr);
 void psps_draw_text_scaled(const char* text, vec2_t pos, int scale, psps_color_t color_abgr);
 void psps_draw_text_bytes(const uint8_t* buf, int32_t offset, vec2_t pos, psps_color_t color_abgr, int scale);
 void psps_draw_number(int32_t value, vec2_t pos, psps_color_t color_abgr, int scale);
+void psps_set_bitmap_font(const uint8_t* fg_rows, const uint8_t* sh_rows, const uint8_t* widths);
 
 /* Static-Slot Streaming Dynamic Textures (Zero Heap Allocation) */
 #define PSPS_DYN_TEXTURE_MAX_SLOTS 8
@@ -231,6 +232,11 @@ static const uint8_t g_psps_font8x8[95][8] = {
 
 /* 16x6 grid of 8x8 glyphs = 128x48 pixels in ABGR8888 (24 KB static scratch) */
 static uint32_t g_psps_font_atlas_pixels[128u * 48u];
+/* Optional 16x6 grid of 8x16 2-plane (fg + shadow) proportional font = 128x256 (power-of-two for PSP GU) */
+static uint32_t g_psps_custom_font_pixels[128u * 256u];
+static uint8_t  g_psps_custom_font_widths[95];
+static bool     g_psps_custom_font_active = false;
+static SDL_Texture* g_psps_custom_font_atlas = NULL;
 
 typedef struct psps_video_state {
     SDL_Window*   window;
@@ -989,8 +995,54 @@ void psps_draw_rect_outline(rect_t bounds, psps_color_t color_abgr) {
     SDL_RenderDrawRect(g_psps_video.renderer, &rect);
 }
 
+void psps_set_bitmap_font(const uint8_t* fg_rows, const uint8_t* sh_rows, const uint8_t* widths) {
+    if (g_psps_video.renderer == NULL || fg_rows == NULL || sh_rows == NULL || widths == NULL) {
+        return;
+    }
+
+    memset(g_psps_custom_font_pixels, 0, sizeof(g_psps_custom_font_pixels));
+    for (int glyph = 0; glyph < 95; ++glyph) {
+        int gx = (glyph % 16) * 8;
+        int gy = (glyph / 16) * 16;
+        uint8_t w = widths[glyph];
+        if (w < 2u) w = 4u;
+        if (w > 8u) w = 8u;
+        g_psps_custom_font_widths[glyph] = w;
+        for (int row = 0; row < 16; ++row) {
+            uint8_t fg = fg_rows[glyph * 16 + row];
+            uint8_t sh = sh_rows[glyph * 16 + row];
+            for (int col = 0; col < 8; ++col) {
+                uint8_t mask = (uint8_t)(1u << col);
+                if ((fg & mask) != 0u) {
+                    g_psps_custom_font_pixels[(gy + row) * 128 + (gx + col)] = 0xFFFFFFFFu;
+                }
+                if ((sh & mask) != 0u) {
+                    g_psps_custom_font_pixels[(128 + gy + row) * 128 + (gx + col)] = 0xFFFFFFFFu;
+                }
+            }
+        }
+    }
+
+    if (g_psps_custom_font_atlas == NULL) {
+        g_psps_custom_font_atlas = SDL_CreateTexture(
+            g_psps_video.renderer,
+            SDL_PIXELFORMAT_ABGR8888,
+            SDL_TEXTUREACCESS_STATIC,
+            128,
+            256
+        );
+        if (g_psps_custom_font_atlas != NULL) {
+            SDL_SetTextureBlendMode(g_psps_custom_font_atlas, SDL_BLENDMODE_BLEND);
+        }
+    }
+    if (g_psps_custom_font_atlas != NULL) {
+        SDL_UpdateTexture(g_psps_custom_font_atlas, NULL, g_psps_custom_font_pixels, 128 * (int)sizeof(uint32_t));
+        g_psps_custom_font_active = true;
+    }
+}
+
 void psps_draw_text_scaled(const char* text, vec2_t pos, int scale, psps_color_t color_abgr) {
-    if (g_psps_video.renderer == NULL || g_psps_video.font_atlas == NULL || text == NULL) {
+    if (g_psps_video.renderer == NULL || text == NULL) {
         return;
     }
 
@@ -998,13 +1050,61 @@ void psps_draw_text_scaled(const char* text, vec2_t pos, int scale, psps_color_t
         scale = 1;
     }
 
-    SDL_SetTextureColorMod(
-        g_psps_video.font_atlas,
-        psps_color_r(color_abgr),
-        psps_color_g(color_abgr),
-        psps_color_b(color_abgr)
-    );
-    SDL_SetTextureAlphaMod(g_psps_video.font_atlas, psps_color_a(color_abgr));
+    uint8_t cr = psps_color_r(color_abgr);
+    uint8_t cg = psps_color_g(color_abgr);
+    uint8_t cb = psps_color_b(color_abgr);
+    uint8_t ca = psps_color_a(color_abgr);
+
+    if (g_psps_custom_font_active && g_psps_custom_font_atlas != NULL) {
+        bool is_dark = ((int)cr + (int)cg + (int)cb) < 384;
+        uint8_t sr = is_dark ? 208u : 40u;
+        uint8_t sg = is_dark ? 212u : 44u;
+        uint8_t sb = is_dark ? 216u : 56u;
+
+        int start_x = (int)pos.x;
+        int cursor_x = start_x;
+        int cursor_y = (int)pos.y - 2 * scale;
+        int gw = 8 * scale;
+        int gh = 16 * scale;
+
+        for (const char* p = text; *p != '\0'; ++p) {
+            unsigned char ch = (unsigned char)*p;
+            if (ch == '\n') {
+                cursor_x = start_x;
+                cursor_y += 14 * scale;
+                continue;
+            }
+            if (ch < 0x20u || ch > 0x7Eu) {
+                ch = (unsigned char)'?';
+            }
+            int glyph = (int)(ch - 0x20u);
+            int gx = (glyph % 16) * 8;
+            int gy = (glyph / 16) * 16;
+            SDL_Rect dst = { .x = cursor_x, .y = cursor_y, .w = gw, .h = gh };
+
+            /* 1. Drop-shadow plane (bottom half y=128..223 of 128x256 power-of-two atlas) */
+            SDL_Rect src_sh = { .x = gx, .y = 128 + gy, .w = 8, .h = 16 };
+            SDL_SetTextureColorMod(g_psps_custom_font_atlas, sr, sg, sb);
+            SDL_SetTextureAlphaMod(g_psps_custom_font_atlas, ca);
+            SDL_RenderCopy(g_psps_video.renderer, g_psps_custom_font_atlas, &src_sh, &dst);
+
+            /* 2. Foreground plane (top half of 128x192 atlas) */
+            SDL_Rect src_fg = { .x = gx, .y = gy, .w = 8, .h = 16 };
+            SDL_SetTextureColorMod(g_psps_custom_font_atlas, cr, cg, cb);
+            SDL_SetTextureAlphaMod(g_psps_custom_font_atlas, ca);
+            SDL_RenderCopy(g_psps_video.renderer, g_psps_custom_font_atlas, &src_fg, &dst);
+
+            cursor_x += (int)g_psps_custom_font_widths[glyph] * scale;
+        }
+        return;
+    }
+
+    if (g_psps_video.font_atlas == NULL) {
+        return;
+    }
+
+    SDL_SetTextureColorMod(g_psps_video.font_atlas, cr, cg, cb);
+    SDL_SetTextureAlphaMod(g_psps_video.font_atlas, ca);
 
     int glyph_size = 8 * scale;
     int start_x = (int)pos.x;

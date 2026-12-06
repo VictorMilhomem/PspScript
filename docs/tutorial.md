@@ -6,6 +6,7 @@ Welcome to **PSPScript** — a domain-specific game scripting language designed 
 
 ## Table of Contents
 
+- [What's New in v0.4](#whats-new-in-v04)
 - [What's New in v0.2 (Migrating from v0.1)](#whats-new-in-v02-migrating-from-v01)
 1. [Why PSPScript? (The PSP Hardware Model)](#1-why-pspscript-the-psp-hardware-model)
 2. [Quick Start & CLI Workflow](#2-quick-start--cli-workflow)
@@ -21,6 +22,20 @@ Welcome to **PSPScript** — a domain-specific game scripting language designed 
 12. [2D Camera, Tilemaps, Bitmap Fonts & Save Data](#12-2d-camera-tilemaps-bitmap-fonts--save-data)
 13. [The Deterministic 4-Phase Frame Loop](#13-the-deterministic-4-phase-frame-loop)
 14. [Complete Playable Examples](#14-complete-playable-examples)
+
+---
+
+## What's New in v0.4
+
+PSPScript **v0.4** adds zero-heap runtime streaming and low-level I/O primitives designed for larger PSP games, custom engines, and procedural content:
+
+| Feature | New Built-In Functions | Description |
+| :--- | :--- | :--- |
+| **Static-Slot Binary File I/O** (`psps_io.h`) | `file_open`, `file_read`, `file_write`, `file_read_all` | 8 static file slots (`sceIoOpen`/`Read`/`Write` on PSP relative to `EBOOT.PBP`, `FILE*` on desktop) reading/writing directly into fixed `[N]u8` arrays |
+| **Streaming Dynamic Textures** (`psps_video.h`) | `dyn_texture_init`, `dyn_texture_upload`, `dyn_texture_draw` | 8 static `ABGR8888` streaming texture slots for procedural graphics, custom framebuffers, or streamed spritesheets |
+| **Byte-Buffer Text & Custom Fonts** (`psps_video.h`) | `draw_text_bytes`, `set_bitmap_font` | Draw NUL-terminated strings directly from `[N]u8` buffers, or install a custom 2-plane (foreground + drop-shadow) proportional 8×16 bitmap font |
+| **Music & Raw 8-bit PCM Audio** (`psps_audio.h`) | `play_music`, `stop_music`, `play_pcm_s8`, `play_pcm_music_s8` | Play baked music tracks or stream/synthesize raw signed 8-bit PCM SFX & looping BGM from static byte buffers |
+| **Installer & Updater Scripts** | `./install.sh`, `./update.sh` | One-command self-contained compiler + bundled VS Code extension install and atomic updates |
 
 ---
 
@@ -95,9 +110,9 @@ dotnet run -- examples/pong/main.psps --c-only --desktop && ./build/game_desktop
 dotnet run -- examples/pong/main.psps --check --dump-ast
 ```
 
-> **Tip (VS Code Syntax Highlighting):** Install the bundled extension from `vscode-pspscript/` for `.psps` syntax highlighting, file icons, and code snippets:
+> **Tip (Global Install & VS Code Extension):** Run `./install.sh` to install the self-contained `pspscript` CLI and bundled VS Code extension (`vscode-pspscript/`) automatically, and `./update.sh --pull --test` to update later:
 > ```bash
-> mkdir -p ~/.vscode/extensions && ln -sfn "$(pwd)/vscode-pspscript" ~/.vscode/extensions/pspscript-0.1.0
+> ./install.sh
 > ```
 
 ---
@@ -622,10 +637,36 @@ state MainMenu {
 | `set_camera` | `(vec2) -> void` | Sets the 2D world camera offset (`camera_pos`) |
 | `get_camera` | `() -> vec2` | Returns the current 2D camera offset |
 | `set_camera_enabled` | `(bool) -> void` | Enables (`true`) or disables (`false`, screen-space HUD) camera offsets |
-| `draw_text` | `(string, vec2[, color[, int]]) -> void` | Draws 8×8 bitmap text (supports `\n` and integer `scale`) |
-| `draw_number` | `(int, vec2[, color[, int]]) -> void` | Draws an integer using the 8×8 bitmap font |
+| `draw_text` | `(string, vec2[, color[, int]]) -> void` | Draws bitmap text (supports `\n` and integer `scale`) |
+| `draw_text_bytes` | `([N]u8, int, vec2, color[, int]) -> void` | Draws NUL-terminated text starting at byte `offset` in a `[N]u8` buffer |
+| `set_bitmap_font` | `([1520]u8, [1520]u8, [95]u8) -> void` | Installs a custom 2-plane (foreground + drop-shadow) proportional 8×16 bitmap font |
+| `draw_number` | `(int, vec2[, color[, int]]) -> void` | Draws an integer using the active bitmap font |
+| `dyn_texture_init` | `(int, int, int) -> bool` | Allocates streaming `ABGR8888` texture slot (`0..7`) with `(width, height)` |
+| `dyn_texture_upload` | `(int, [N]u32, int) -> void` | Uploads an `ABGR8888` pixel array into dynamic texture `slot` |
+| `dyn_texture_draw` | `(int, rect, rect) -> void` | Draws `src` rectangle of dynamic texture `slot` to `dst` rectangle (camera-aware) |
 | `save_game` | `() -> bool` | Saves all `global var` fields to Memory Stick (`sceUtilitySavedata`) / desktop file |
 | `load_game` | `() -> bool` | Loads and verifies checksummed `global var` save data |
+
+### Binary File I/O (`Runtime/psps_io.h`, 8 Static Slots)
+
+| Function | Signature | Description |
+| :--- | :--- | :--- |
+| `file_open` | `(int, string) -> bool` | Opens a binary file for streaming reads in slot `0..7` (relative to `EBOOT.PBP` on PSP) |
+| `file_read` | `(int, int, [N]u8, int) -> int` | Reads `length` bytes at `offset` from open `slot` into `dst`; returns bytes read |
+| `file_read_all` | `(string, [N]u8, int) -> int` | Reads up to `max_len` bytes from `path` into `dst`; returns bytes read (or `-1`) |
+| `file_write` | `(string, [N]u8, int) -> bool` | Writes `length` bytes from `src` to `path` (creates parent directory if needed) |
+
+### Audio & Raw 8-bit PCM (`Runtime/psps_audio.h`)
+
+| Function | Signature | Description |
+| :--- | :--- | :--- |
+| `play_sound` | `(asset<sound>[, f32]) -> void` | Plays a baked WAV sound effect on the 8-channel SFX mixer |
+| `play_music` | `(asset<music>[, f32]) -> void` | Plays a looping baked WAV music track |
+| `stop_music` | `() -> void` | Stops the currently playing BGM track |
+| `play_pcm_s8` | `([N]u8, int, int, f32) -> void` | Plays a raw signed 8-bit PCM sound effect (`frame_count`, `rate_div`, `volume`) |
+| `play_pcm_music_s8` | `([N]u8, int, int, f32) -> void` | Plays looping raw signed 8-bit PCM music from a static buffer |
+| `set_master_volume` | `(f32) -> void` | Sets global mixer volume (`0.0..1.0`) |
+| `stop_all_sounds` | `() -> void` | Silences all active SFX and music channels |
 
 ### Input
 
@@ -861,6 +902,32 @@ actor Hero {
 }
 ```
 
+### Binary File I/O, Streaming Dynamic Textures & Runtime PCM (v0.4)
+
+For procedural visuals, external level/dialogue packs, or synthesized audio without heap allocation, combine static arrays with `psps_io.h`, `dyn_texture_*`, `draw_text_bytes`, and `play_pcm_s8`:
+
+```pspscript
+global var dyn_pixels: [4096]u32     // 64x64 ABGR8888 streaming pixel buffer
+global var msg_buf: [64]u8           // Static byte buffer for binary file I/O
+global var beep_pcm: [2048]u8        // Raw signed 8-bit PCM buffer
+
+state Demo {
+    init() {
+        dyn_texture_init(0, 64, 64)
+        file_write("savedata/hello.bin", msg_buf, 16)
+        file_read_all("savedata/hello.bin", msg_buf, 64)
+    }
+
+    draw() {
+        dyn_texture_upload(0, dyn_pixels, 64)
+        dyn_texture_draw(0, { 0.0, 0.0, 64.0, 64.0 }, { 176.0, 72.0, 128.0, 128.0 })
+        draw_text_bytes(msg_buf, 0, { 12.0, 240.0 }, #FFFFFF, 1)
+    }
+}
+```
+
+To replace the default 8×8 font with a custom proportional 8×16 font with drop shadows, call `set_bitmap_font(fg_rows, sh_rows, widths)` during `init()`.
+
 ---
 
 ## 13. The Deterministic 4-Phase Frame Loop
@@ -893,18 +960,20 @@ Every compiled PSPScript program executes the same predictable loop per frame:
 
 ## 14. Complete Playable Examples
 
-Explore all three modular PSPScript projects in `examples/`:
+Explore the modular PSPScript projects in `examples/`:
 
 1. **[examples/pong/main.psps](../examples/pong/main.psps)** — Full Pong game with `import input`, built-in `rect.overlaps(...)` & `rect.center`, range `for i in 0..12`, message-driven `MainMenu` (`Button[4]`, `ButtonFocus`, `ButtonPress`), selectable CPU difficulty, `Ball[4]` pool, `PaddleBounce` messages, bitmap font HUD, and `save_game()` / `load_game()`.
 2. **[examples/sprite/main.psps](../examples/sprite/main.psps)** — Static PNG sprite baking (`Free_Chicken_House.png`, `Egg_item.png`), `import input` + `dpad_vector()` with `temp var`, tint cycling via `CycleTint` message, and pooled bobbing `Egg[8]` actors.
 3. **[examples/anim/main.psps](../examples/anim/main.psps)** — 4-directional spritesheet animation (`Basic Charakter Spritesheet.png`, `Free Chicken Sprites.png`) using `import input` + `dpad_vector()`, `draw_subsprite`, auto-ticking `timer` frame clocks, pooled `Chicken[6]` AI + `Startle` message, and 2D camera tracking.
+4. **[examples/io_dyn/main.psps](../examples/io_dyn/main.psps)** — v0.4 showcase demonstrating streaming dynamic textures (`dyn_texture_init` / `dyn_texture_upload` / `dyn_texture_draw`), binary file I/O (`file_write` / `file_read_all`), byte-buffer text (`draw_text_bytes`), and runtime 8-bit PCM audio (`play_pcm_s8`).
 
 ```bash
 # Build PSP EBOOT.PBP for any example
 dotnet run -- examples/pong/main.psps
 dotnet run -- examples/sprite/main.psps
 dotnet run -- examples/anim/main.psps
+dotnet run -- examples/io_dyn/main.psps
 
 # Or compile & play on desktop Linux
-dotnet run -- examples/anim/main.psps --c-only --desktop && ./build/game_desktop
+dotnet run -- examples/io_dyn/main.psps --c-only --desktop && ./build/game_desktop
 ```

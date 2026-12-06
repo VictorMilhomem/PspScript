@@ -486,6 +486,9 @@ public sealed partial class CCodeGenerator
             "draw_text_bytes" when emitted.Count >= 5 =>
                 $"psps_draw_text_bytes((const uint8_t*)({emitted[0]}), (int32_t)({emitted[1]}), {emitted[2]}, {emitted[3]}, (int)({emitted[4]}))",
 
+            "set_bitmap_font" when emitted.Count >= 3 =>
+                $"psps_set_bitmap_font((const uint8_t*)({emitted[0]}), (const uint8_t*)({emitted[1]}), (const uint8_t*)({emitted[2]}))",
+
             "file_open" when emitted.Count >= 2 =>
                 $"psps_file_open((int32_t)({emitted[0]}), {emitted[1]})",
             "file_read" when emitted.Count >= 4 =>
